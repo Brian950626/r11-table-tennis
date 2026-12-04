@@ -893,44 +893,67 @@ button { font: inherit; color: inherit; }
     return { J: vadd(vadd(A, u, a), pp, h), T };
   }
   const feetOf = new WeakMap(); // 每個人兩隻腳踩在哪裡（世界座標），換腳時記下起點和開始時間
+  // 姿勢的平滑狀態：轉腰、蹲低、上身側傾、正反手（0 = 正手、1 = 反手）都慢慢追上目標，不會跟著拍子每一幀抖動，
+  // 換正反手時也是轉過去，不會一下子跳到另一邊
+  const poseOf = new WeakMap();
   function playerPose(p, now) {
-    const b = p.body, s = b.s, fh = b.hand === 'fh';
+    const b = p.body, s = b.s;
+    let st = poseOf.get(p);
+    if (!st) { st = { t: now, hb: b.hand === 'bh' ? 1 : 0, yaw: 0, crouch: 0.08, lx: 0, prep: 0 }; poseOf.set(p, st); }
+    const dt = clamp((now - st.t) / 1000, 0, 0.1); st.t = now;
+    const ease = (k) => 1 - Math.exp(-dt * k);
+    st.hb += ((b.hand === 'bh' ? 1 : 0) - st.hb) * ease(reduced ? 30 : 12);
+    const hb = st.hb, fh = hb < 0.5, L = (a, c) => a + (c - a) * hb, LV = (a, c) => vlerp(a, c, hb);
     const toW = (q) => v3(b.x + s * q.x, q.y, b.z + s * q.z); // 自己的視角 → 世界座標
     const loc = (x, y, z) => v3(s * (x - b.x), y, s * (z - b.z)); // 世界座標 → 自己的視角
     const P = loc(p.x, p.y, p.z);
     // 拉球的路徑：拍子往後拉（引拍）時往下沉到膝蓋高度，往前揮時一路往上，碰到球的地方就是引擎裡拍子的位置。
     //   正手：引到右後下方；反手：引到肚子前、左腰旁邊，動作比較小
     const back = P.z + 0.34, bk = clamp((P.z + 0.33) / 0.25, 0, 1);
+    // 擊球前的準備動作：球飛過來時自己先引拍（球還要 0.5 秒才到就開始往後拉，0.17 秒前拉到最後面），
+    // 接著往前揮，球到的那一刻剛好揮回拍子真正的位置，再接收拍，整個擊球是一個連續的動作
+    let prepT = 0;
+    const gb = game.ball, mine = s > 0 ? 'p' : 'r';
+    if ((game.phase === 'rally' || game.phase === 'serve') && game.hitter !== mine && s * gb.vz > 0.5) {
+      const tau = (s * p.z - s * gb.z) / (s * gb.vz);
+      if (tau > 0 && tau < 0.5) prepT = tau > 0.17 ? 1 - Math.pow((tau - 0.17) / 0.33, 2) : tau / 0.17;
+    }
+    st.prep += (prepT - st.prep) * ease(30);
+    const prep = reduced ? st.prep * 0.5 : st.prep, pr = prep * (1 - bk);
     // 揮拍後的收拍：擊球後拍子很快往前上方送出去，再慢慢回到準備位置（正手收到額頭前、反手收到右肩前）
     const q = p.swing > 0 ? 1 - p.swing : 0;
     const fol = reduced ? 0 : q <= 0 ? 0 : q < 0.4 ? Math.sin((q / 0.4) * Math.PI / 2) : Math.cos(((q - 0.4) / 0.6) * Math.PI / 2);
-    const Pv = vadd(vadd(P, fh ? v3(0.12, -0.34, 0.08) : v3(-0.12, -0.15, 0.05), bk), fh ? v3(-0.38, 0.48, -0.12) : v3(0.32, 0.34, -0.2), fol);
-    // 轉腰：正手引拍（拍子往後、往右）時身體往右轉，反手引拍往左轉；收拍時轉回去
-    let yaw = fh ? clamp(back * 2.1 + (P.x - 0.42) * 0.6, -0.45, 0.95) - 0.75 * fol : clamp(-back * 1.3, -0.55, 0.3) + 0.45 * fol;
-    if (reduced) yaw *= 0.6;
+    const Pv = vadd(vadd(vadd(P, LV(v3(0.12, -0.34, 0.08), v3(-0.12, -0.15, 0.05)), bk), LV(v3(0.16, -0.3, 0.3), v3(-0.16, -0.12, 0.16)), pr), LV(v3(-0.38, 0.48, -0.12), v3(0.32, 0.34, -0.2)), fol);
+    // 轉腰：正手引拍（拍子往後、往右）時身體往右轉，反手引拍往左轉；收拍時轉回去。幅度收小一點，看起來比較穩
+    const backE = Math.max(back, 0.3 * pr);
+    const yawT = p.square ? 0 : 0.75 * L(clamp(backE * 2.1 + (P.x - 0.42) * 0.4, -0.4, 0.9) - 0.75 * fol, clamp(-backE * 1.3, -0.5, 0.3) + 0.45 * fol) * (reduced ? 0.6 : 1);
+    st.yaw += (yawT - st.yaw) * ease(fol > 0 ? 18 : 9); // 揮拍時跟得快，平常慢慢轉
+    const yaw = st.yaw;
     // 球低的時候蹲低；引拍時重心再壓低，收拍時站起來一點
-    const crouch = 0.05 + 0.06 * clamp((0.25 - P.y) / 0.35, 0, 1) + (fh ? 0.07 : 0.04) * bk - 0.03 * fol;
+    st.crouch += (0.06 + 0.05 * clamp((0.25 - P.y) / 0.35, 0, 1) + L(0.05, 0.03) * Math.max(bk, pr) - 0.02 * fol - st.crouch) * ease(7);
+    const crouch = st.crouch;
     const hipY = FLOOR + 0.76 - crouch, lean = 0.36 + crouch * 1.2;
     const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw));
     const py = yaw * 0.45, rightH = v3(Math.cos(py), 0, Math.sin(py));
     const up = v3(0, 1, 0);
-    const hip = v3(clamp(P.x * 0.06, -0.04, 0.05), hipY, 0);
+    const hip = v3(clamp(P.x * 0.05, -0.03, 0.04), hipY, 0);
     const sc = vadd(vadd(hip, up, 0.5 * Math.cos(lean)), fwd, 0.5 * Math.sin(lean));
-    sc.x += clamp((P.x - (fh ? 0.45 : -0.05)) * 0.12, -0.06, 0.08); // 拍子搆遠時上身往那邊傾
+    st.lx += ((p.square ? 0 : clamp((P.x - L(0.45, -0.05)) * 0.1, -0.05, 0.06)) - st.lx) * ease(7); // 拍子搆遠時上身往那邊傾
+    sc.x += st.lx;
     const shR = vadd(sc, right, 0.19), shL = vadd(sc, right, -0.19);
     const neck = vadd(sc, up, 0.07), head = vadd(vadd(neck, up, 0.12), fwd, 0.05);
     // 持拍手：握在拍柄上，拍面中心在 Pv；手臂兩節反推出手肘
     const hand0 = vadd(Pv, vnorm(vsub(shR, Pv)), 0.13);
-    const armR = ik(shR, hand0, 0.29, 0.27, fh ? v3(0.55, -0.75, 0.35) : v3(0.75, -0.15, -0.6));
+    const armR = ik(shR, hand0, 0.29, 0.27, LV(v3(0.55, -0.75, 0.35), v3(0.75, -0.15, -0.6)));
     const handR = armR.T, blade = vadd(handR, vnorm(vsub(Pv, handR)), 0.13);
     // 另一隻手：平衡用，放在身體左前方；自己發球時拿著球
     let freeT;
     const serving = game.server === (s > 0 ? 'p' : 'r') && (game.phase === 'serveWait' || game.phase === 'toss');
     if (serving) { const B = loc(game.ball.x, game.ball.y, game.ball.z); freeT = v3(B.x, Math.min(B.y, shL.y + 0.25), B.z); }
-    else freeT = vadd(vadd(vadd(shL, fwd, (fh ? 0.26 : 0.2) - 0.12 * fol), up, fh ? -0.34 : -0.4), right, fh ? 0.02 - 0.1 * fol : -0.1); // 收拍時往後帶，幫忙轉身
+    else freeT = vadd(vadd(vadd(shL, fwd, L(0.26, 0.2) - 0.1 * fol), up, L(-0.34, -0.4)), right, L(0.02, -0.1) - 0.08 * fol); // 收拍時往後帶，幫忙轉身
     const armL = ik(shL, freeT, 0.29, 0.27, v3(-0.7, -0.6, 0.3));
     // 腳：正手時右腳在後面一點；身體移太遠，腳才踩一步過去（不會在地上滑）
-    const homeL = toW(v3(-0.36, FLOOR, fh ? -0.06 : 0)), homeR = toW(v3(0.36, FLOOR, fh ? 0.14 : 0.02));
+    const homeL = toW(v3(-0.36, FLOOR, L(-0.06, 0))), homeR = toW(v3(0.36, FLOOR, L(0.14, 0.02)));
     let F = feetOf.get(p);
     if (!F) { F = { L: { x: homeL.x, z: homeL.z, fx: homeL.x, fz: homeL.z, t0: -1 }, R: { x: homeR.x, z: homeR.z, fx: homeR.x, fz: homeR.z, t0: -1 } }; feetOf.set(p, F); }
     // 跑得越快步子越快，而且踩到身體「等一下」會到的地方（移動速度 × 0.12 秒），兩腳輪流；離太遠時兩腳可以同時動
@@ -938,8 +961,8 @@ button { font: inherit; color: inherit; }
     for (const [k, home, other] of [['L', homeL, 'R'], ['R', homeR, 'L']]) {
       const f = F[k], busy = F[other].t0 >= 0 && now - F[other].t0 < F[other].dur * 1000;
       if (f.t0 >= 0 && now - f.t0 >= f.dur * 1000) { f.t0 = -1; f.x = f.tx; f.z = f.tz; }
-      const tx = home.x + b.vx * 0.12, tz = home.z + b.vz * 0.12, gap = Math.hypot(tx - f.x, tz - f.z);
-      if (f.t0 < 0 && (gap > 0.15 && !busy || gap > 0.5)) { f.fx = f.x; f.fz = f.z; f.tx = tx; f.tz = tz; f.t0 = now; f.dur = STEP; }
+      const tx = home.x + b.vx * 0.1, tz = home.z + b.vz * 0.1, gap = Math.hypot(tx - f.x, tz - f.z);
+      if (f.t0 < 0 && (gap > 0.22 && !busy || gap > 0.55)) { f.fx = f.x; f.fz = f.z; f.tx = tx; f.tz = tz; f.t0 = now; f.dur = STEP; }
     }
     const footAt = (f) => {
       if (f.t0 < 0) return v3(f.x, FLOOR, f.z);
@@ -1062,7 +1085,8 @@ button { font: inherit; color: inherit; }
   // ---------------- the opponent: full body ----------------
   // R-11（或連線時的對手）跟玩家用同一套骨架和動作（playerPose），只是站在遠端、面向鏡頭：
   // 腿、手臂、球拍用 3D 骨架畫；褲裙、頭髮、上衣、臉沿用 skins.js 的立繪（全身模式 drawPart），所以 8 個造型的樣子不變。
-  const oppRig = { x: 0, y: 0.2, z: -PAD.restZ, swing: 0, body: null };
+  // square：上身一直正對鏡頭（不轉腰、不側傾），立繪才不會被拉歪；動作看手臂、腳和球拍
+  const oppRig = { x: 0, y: 0.2, z: -PAD.restZ, swing: 0, body: null, square: true };
   function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function tint(h, k) { // k > 0 變亮、k < 0 變暗
     if (typeof h !== 'string' || h[0] !== '#' || h.length !== 7) return h;
@@ -1088,12 +1112,11 @@ button { font: inherit; color: inherit; }
       sg.addColorStop(0, 'rgba(0,0,0,0.38)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.save(); ctx.translate(C.x, C.y); ctx.scale(Math.max(1, ex), Math.max(1, ey)); ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
-    // 立繪的座標：原點在骨盆上方的桌面高度，往上 40 公分是肩膀。用一個斜切把立繪的肩膀對到骨架的肩膀（轉身、前傾、蹲低都跟著動）
+    // 立繪的座標：原點在骨盆上方的桌面高度，往上 40 公分是肩膀（公分，跟 skins.js 一樣）
     const O = proj(K.hip.x, K.hip.y + 0.05, K.hip.z), U = proj(K.hip.x, K.hip.y + 1.05, K.hip.z);
     const sx = O.s / 100, sy = (O.y - U.y) / 100;
+    // 立繪只整體縮放、平移，不斜切也不跟著轉身變窄（不會被拉歪或一直抖）：上衣的肩膀對到骨架的肩膀中心
     const scW = vlerp(K.shL, K.shR, 0.5), SC = proj(scW.x, scW.y, scW.z);
-    const twist = Math.max(0.72, Math.abs(K.shR.x - K.shL.x) / 0.38);
-    const kx = (SC.x - O.x) / -40, ky = (SC.y - O.y) / -40;
     const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
     const st = {
       t: now, bob: 0, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
@@ -1111,8 +1134,8 @@ button { font: inherit; color: inherit; }
     }
     // 上半身（立繪）：先畫褲裙，再畫頭髮、上衣、臉
     add(K.neck, () => {
-      ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx * twist, sy); SK.drawPart(ctx, skin, st, 'bottoms'); ctx.restore();
-      ctx.save(); ctx.translate(O.x, O.y); ctx.transform(sx * twist, 0, kx, ky, 0, 0); SK.drawPart(ctx, skin, st, 'upper'); ctx.restore();
+      ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx, sy); SK.drawPart(ctx, skin, st, 'bottoms'); ctx.restore();
+      ctx.save(); ctx.translate(SC.x, SC.y + 40 * sy); ctx.scale(sx, sy); SK.drawPart(ctx, skin, st, 'upper'); ctx.restore();
     });
     for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
       add(el, () => {
@@ -1492,21 +1515,6 @@ button { font: inherit; color: inherit; }
       el.setAttribute('aria-label', `${nameOf(s)} 贏 ${m.games[s]} 局`);
     }
   }
-  // 球種名稱：帶明顯側旋的拉球叫側拐、削球叫側削、平擊叫側旋。
-  // 人打的球知道是正手還是反手（e.hand），名稱照真的桌球叫法：正手拉、反手拉、正手攻、反手撥…
-  const SHOT = { drive: '平擊', loop: '拉球', chop: '削球', drop: '放短', smash: '扣殺', block: '擋球' };
-  const HAND_SHOT = {
-    fh: { drive: '正手攻', loop: '正手拉', chop: '正手削', drop: '正手擺短', smash: '正手扣殺', block: '正手擋' },
-    bh: { drive: '反手撥', loop: '反手拉', chop: '反手削', drop: '反手擺短', smash: '反手彈擊', block: '反手擋' },
-  };
-  function shotName(e) {
-    const side = Math.abs(e.spinSide || 0) >= 0.3;
-    if (side && e.type === 'loop') return e.hand === 'bh' ? '反手側拐' : '側拐';
-    if (!side && HAND_SHOT[e.hand] && HAND_SHOT[e.hand][e.type]) return HAND_SHOT[e.hand][e.type];
-    if (side && e.type === 'chop') return '側削';
-    if (side && e.type === 'drive') return '側旋';
-    return SHOT[e.type] || '';
-  }
   function resetHud() {
     $('scP').textContent = game.score.p; $('scR').textContent = game.score.r;
     renderGames();
@@ -1661,16 +1669,8 @@ button { font: inherit; color: inherit; }
           if (e.perfect) { Sound.perfect(pan(e.x)); sparks(b.x, b.y, b.z, '#fff1b8', 10, 1.3); }
           // an edge hit (ball off the paddle's rim) throws grey wood chips instead of the player's colour
           sparks(b.x, b.y, b.z, e.type === 'edge' ? '#c9b89a' : e.who === 'p' ? '#ffb627' : '#3ee6cf', e.type === 'smash' ? 14 : 6, e.type === 'smash' ? 1.5 : 1);
-          if (e.type === 'edge') callout(pvp ? `${nameOf(e.who)} 擦邊！` : '擦邊！', 'neutral', pvp ? e.who : undefined);
-          else if (human && e.timing) { // serves carry no timing and get no callout
-            // every shot a player makes is named; perfect timing is big and gold, otherwise it says early or late
-            const big = e.type === 'smash' || e.type === 'drop';
-            const name = (pvp && big ? nameOf(e.who) + ' ' : '') + shotName(e) + (e.type === 'smash' ? '！' : '');
-            const col = pvp ? ' ' + toneOf(e.who) : big ? ' good' : '';
-            if (e.perfect) callout('完美！' + name, 'perfect' + (pvp ? ' ' + toneOf(e.who) : ''), pvp ? e.who : undefined);
-            else callout(name + (e.timing === 'early' ? '・太早' : '・太晚'), (big ? '' : 'shot') + col, pvp ? e.who : undefined);
-            if (e.type === 'smash') shake = pvp ? 0.8 : 1;
-          } else if (!human && e.type === 'smash') { callout(`${nameSp('r')}扣殺！`, 'bad'); shake = 0.6; }
+          // 擊球後不再跳出球種名稱或時機的文字（畫面比較乾淨），完美時機用光點和音效表示
+          if (e.type === 'smash') shake = human ? (pvp ? 0.8 : 1) : 0.6;
           break;
         }
         case 'bounce': Sound.bounce(pan(e.x), e.speed, e.z); fx.push({ kind: 'ring', x: e.x, z: e.z, t: 0 }); break;
