@@ -58,14 +58,14 @@
             for (const z of [1.3, 1.0]) { if (x !== null) break; zp = z; x = predictCross(g, z); }
             const r = rnd();
             style = r < mix.smash ? 'smash' : r < mix.smash + mix.drop ? 'drop' : r < mix.smash + mix.drop + mix.loop ? 'loop' : 'drive';
-            plan = { x: x === null ? p.x : x + (rnd() - 0.5) * 0.18, z: zp };
+            plan = { x: x === null ? p.x : x + (rnd() - 0.5) * 0.18, z: zp, nx: (rnd() - 0.5) * 0.13 };
             if (mix.far > 0 && g.phase === 'rally') {
               const b = g.ball, hot = (b.spinTop || 0) > 0.5 || Math.hypot(b.vx, b.vz) > 7;
               const d = rnd() < mix.far * (hot ? 2 : 1) ? predictDescent(g, 0.1) : null;
-              if (d && d.z > E.HZ + E.FAR.far && d.z < E.PAD.zMax - 0.25) { style = 'loop'; plan = { x: d.x + (rnd() - 0.5) * 0.18, z: d.z }; }
+              if (d && d.z > E.HZ + E.FAR.far && d.z < E.PAD.zMax - 0.25) { style = 'loop'; plan = { x: d.x + (rnd() - 0.5) * 0.18, z: d.z, nx: plan.nx }; }
             }
           }
-          p.tx = plan.x + (rnd() - 0.5) * 0.3;
+          p.tx = plan.x + plan.nx; // 每一拍的偏差抽一次就好（每一幀抽會讓拍子一直抖）
           const dz = plan.z - g.ball.z, near = dz < 0.35 && g.ball.z > 0;
           if (style === 'loop') {
             // 拉球：先把拍子引到後面，球快到時再往前揮（速度在輕推和扣殺之間，引擎才會判成拉球）
