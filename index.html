@@ -862,61 +862,6 @@ button { font: inherit; color: inherit; }
     camOff = k; placeCamera();
   }
 
-  // ---------------- robot ----------------
-  function robotAnchor() { const r = game.robot; return { x: r.x * 0.75 - 0.24, z: Math.min(r.z - 0.38, -1.62) }; }
-  // the robot's body is drawn as a flat sprite in the skin's local frame (cm, y down, origin at table height)
-  function drawRobotBody(now) {
-    const r = game.robot, A = robotAnchor(), skin = oppSkin();
-    const O = proj(A.x, 0, A.z), U = proj(A.x, 1, A.z);
-    const sx = O.s / 100, sy = (O.y - U.y) / 100;
-    const bob = reduced ? 0 : Math.sin(now / 430) * 0.8;
-    const side = r.x >= A.x ? 1 : -1;
-    const serving = game.server === 'r' && (game.phase === 'serveWait' || game.phase === 'toss');
-    let freeHand = null;
-    if (serving) { const Hb = proj(game.ball.x, Math.min(game.ball.y, 0.3) - 0.02, game.ball.z); freeHand = [(Hb.x - O.x) / sx, (Hb.y - O.y) / sy + bob]; }
-    const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
-    const st = {
-      t: now, bob, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
-      look: clamp((game.ball.x - A.x) * 5, -3.5, 3.5), serving, freeSide: -side, freeHand, reduced, k: sx * dpr,
-    };
-    ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx, sy);
-    SK.draw(ctx, skin, st);
-    ctx.restore();
-  }
-
-  function drawPaddle(px, py, pz, swing, mine, side) {
-    const P = proj(px, py, pz), rad = 0.08 * P.s;
-    const hx = side * 0.05, hy = -0.11;
-    const Hn = proj(px + hx, py + hy, pz);
-    ctx.save();
-    ctx.globalAlpha = mine ? 0.86 : 1;
-    ctx.strokeStyle = '#c99357'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, 0.028 * P.s);
-    ctx.beginPath(); ctx.moveTo(P.x + (Hn.x - P.x) * 0.45, P.y + (Hn.y - P.y) * 0.45); ctx.lineTo(Hn.x, Hn.y); ctx.stroke();
-    ctx.translate(P.x, P.y);
-    ctx.rotate(side * 0.5 * swing);
-    ctx.scale(1 - 0.4 * swing, 1);
-    ctx.beginPath(); ctx.ellipse(0, 0, rad, rad * 0.92, 0, 0, Math.PI * 2);
-    ctx.fillStyle = mine ? '#d7263d' : '#17171c'; ctx.fill();
-    ctx.lineWidth = Math.max(1.5, 0.012 * P.s); ctx.strokeStyle = mine ? '#5c2a17' : '#c1121f'; ctx.stroke();
-    if (mine) { ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.ellipse(-rad * 0.3, -rad * 0.35, rad * 0.45, rad * 0.25, -0.5, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill(); }
-    ctx.restore();
-  }
-
-  function drawRobotArm() {
-    const r = game.robot, A = robotAnchor(), side = r.x >= A.x ? 1 : -1, arm = oppSkin().arm;
-    const shx = (arm.shoulderX || 27) / 100, w = (arm.width || 6.5) / 100;
-    const sh = proj(A.x + side * shx, 0.36, A.z);
-    const hand = { x: r.x - side * 0.05, y: r.y - 0.11, z: r.z };
-    const elbow = { x: (A.x + side * shx + hand.x) / 2 + side * 0.1, y: (0.36 + hand.y) / 2 - 0.06, z: (A.z + hand.z) / 2 };
-    const E1 = proj(elbow.x, elbow.y, elbow.z), Hn = proj(hand.x, hand.y, hand.z);
-    ctx.strokeStyle = arm.color; ctx.lineCap = 'round';
-    ctx.lineWidth = w * sh.s; ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(E1.x, E1.y); ctx.stroke();
-    ctx.lineWidth = w * 0.85 * E1.s; ctx.beginPath(); ctx.moveTo(E1.x, E1.y); ctx.lineTo(Hn.x, Hn.y); ctx.stroke();
-    ctx.fillStyle = arm.joint; ctx.beginPath(); ctx.arc(E1.x, E1.y, w * 0.54 * E1.s, 0, Math.PI * 2); ctx.fill();
-    if (arm.hand) { ctx.fillStyle = arm.hand; ctx.beginPath(); ctx.arc(Hn.x, Hn.y, ((arm.handR || 3.2) / 100) * Hn.s, 0, Math.PI * 2); ctx.fill(); }
-    drawPaddle(r.x, r.y, r.z, r.swing, false, -side);
-  }
-
   // ---------------- the player: a person holding the paddle ----------------
   // 3D 骨架（公尺，跟 engine.js 同一套座標）投影到畫面上畫。身體位置和正反手來自 engine.js 的 pad.body，
   // 這裡只決定姿勢：重心、轉腰、手臂（兩節關節反推）、腳步（腳踩穩了才換腳，不會在地上滑）。
@@ -1106,6 +1051,72 @@ button { font: inherit; color: inherit; }
     ctx.restore();
   }
 
+  // ---------------- the opponent: full body ----------------
+  // R-11（或連線時的對手）跟玩家用同一套骨架和動作（playerPose），只是站在遠端、面向鏡頭：
+  // 腿、手臂、球拍用 3D 骨架畫；褲裙、頭髮、上衣、臉沿用 skins.js 的立繪（全身模式 drawPart），所以 8 個造型的樣子不變。
+  const oppRig = { x: 0, y: 0.2, z: -PAD.restZ, swing: 0, body: null };
+  function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function tint(h, k) { // k > 0 變亮、k < 0 變暗
+    if (typeof h !== 'string' || h[0] !== '#' || h.length !== 7) return h;
+    const c = hexRgb(h).map((v) => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  const tones = (h) => [tint(h, 0.25), h, tint(h, -0.4)];
+  function updateOpponent(dt) {
+    const r = game.robot;
+    oppRig.x = r.x; oppRig.y = r.y; oppRig.z = r.z; oppRig.swing = r.swing;
+    if (!oppRig.body) { oppRig.body = { x: r.x, z: r.z - E.BODY.back, vx: 0, vz: 0, hand: 'fh', s: -1 }; }
+    E.updateBody(oppRig, dt);
+  }
+  function drawOpponent(now) {
+    const skin = oppSkin(), r = game.robot, K = playerPose(oppRig, now);
+    const S = skin.pal ? skin.pal.skin : { base: '#f4e4da', base2: '#e8cbbb' }, L = skin.pal ? skin.pal.legs : { sock: '#ffffff', shoe: '#cccccc', main: '#444444' };
+    const skinT = [S.base, S.base2, tint(S.base2, -0.3)], armT = tones(skin.arm.color), handT = tones(skin.arm.hand || S.base2);
+    const sockT = tones(L.sock || '#ffffff'), shoeT = tones(L.shoe || '#ffffff');
+    // 影子
+    {
+      const C = proj(K.hip.x, FLOOR, K.hip.z), ex = Math.abs(proj(K.hip.x + 0.45, FLOOR, K.hip.z).x - C.x), ey = Math.abs(proj(K.hip.x, FLOOR, K.hip.z + 0.5).y - C.y);
+      const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      sg.addColorStop(0, 'rgba(0,0,0,0.38)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save(); ctx.translate(C.x, C.y); ctx.scale(Math.max(1, ex), Math.max(1, ey)); ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    // 立繪的座標：原點在骨盆上方的桌面高度，往上 40 公分是肩膀。用一個斜切把立繪的肩膀對到骨架的肩膀（轉身、前傾、蹲低都跟著動）
+    const O = proj(K.hip.x, K.hip.y + 0.05, K.hip.z), U = proj(K.hip.x, K.hip.y + 1.05, K.hip.z);
+    const sx = O.s / 100, sy = (O.y - U.y) / 100;
+    const scW = vlerp(K.shL, K.shR, 0.5), SC = proj(scW.x, scW.y, scW.z);
+    const twist = Math.max(0.72, Math.abs(K.shR.x - K.shL.x) / 0.38);
+    const kx = (SC.x - O.x) / -40, ky = (SC.y - O.y) / -40;
+    const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
+    const st = {
+      t: now, bob: 0, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
+      look: clamp((game.ball.x - K.hip.x) * -5, -3.5, 3.5), serving: false, freeSide: 1, freeHand: null, reduced, k: sx * dpr,
+    };
+    const parts = [];
+    const add = (at, f) => parts.push({ d: camDist(at), f });
+    for (const [hp, kn, an] of [[K.hipL, K.kneeL, K.ankL], [K.hipR, K.kneeR, K.ankR]]) {
+      add(kn, () => {
+        limb(hp, kn, 0.12, skinT); limb(kn, an, 0.1, skinT);
+        limb(vlerp(an, kn, 0.2), an, 0.105, sockT);
+        const toe = vadd(an, K.fwd, 0.12), heel = vadd(an, K.fwd, -0.04);
+        limb(v3(heel.x, FLOOR + 0.03, heel.z), v3(toe.x, FLOOR + 0.03, toe.z), 0.1, shoeT);
+      });
+    }
+    // 上半身（立繪）：先畫褲裙，再畫頭髮、上衣、臉
+    add(K.neck, () => {
+      ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx * twist, sy); SK.drawPart(ctx, skin, st, 'bottoms'); ctx.restore();
+      ctx.save(); ctx.translate(O.x, O.y); ctx.transform(sx * twist, 0, kx, ky, 0, 0); SK.drawPart(ctx, skin, st, 'upper'); ctx.restore();
+    });
+    for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
+      add(el, () => {
+        limb(sh, el, 0.075, armT); limb(el, hd, 0.065, armT);
+        dotAt(hd, 0.038, handT);
+        if (main) drawBlade(K, hd);
+      });
+    }
+    parts.sort((a, b) => b.d - a.d);
+    for (const it of parts) it.f();
+  }
+
   // ---------------- ball, shadow, hints, effects ----------------
   const trail = [], fx = [];
   let shake = 0, netFlash = 0;
@@ -1283,7 +1294,7 @@ button { font: inherit; color: inherit; }
     const cgi = game.mode !== 'pvp';
     if (cgi) ctx.drawImage(layers.back, 0, 0, W, H);
     ctx.drawImage(layers.bg, 0, 0, W, H);
-    if (!isLocalPvp()) drawRobotBody(now);
+    if (!isLocalPvp()) { updateOpponent(dt); drawOpponent(now); } // 對手在球桌後面：先畫，桌子會擋住腿
     ctx.drawImage(layers.table, 0, 0, W, H);
     drawGuides(now);
     drawShadow();
@@ -1294,7 +1305,6 @@ button { font: inherit; color: inherit; }
       { z: game.pad2.y, d: () => drawPaddleTop(game.pad2, 'r') },
       { z: game.ball.y, d: drawBall },
     ] : [
-      { z: game.robot.z, d: drawRobotArm },
       { z: game.ball.z > 0 ? 99 : game.ball.z + 0.001, d: drawBall }, // past the net the ball is drawn over the player so it never disappears
       { z: 0, d: drawNetLayer },
       { z: game.pad.body.z, d: () => drawPlayer(game.pad, now) },
