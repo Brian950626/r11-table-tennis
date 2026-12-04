@@ -81,6 +81,8 @@ button { font: inherit; color: inherit; }
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .serve-btn { pointer-events: auto; font-weight: 900; font-size: 18px; letter-spacing: 0.1em; padding: 11px 36px; border-radius: 999px; border: 0; background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 0 var(--accent-deep); cursor: pointer; }
 .serve-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--accent-deep); }
+.game.demo .tip { display: none !important; }
+.demo-tag { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; pointer-events: none; font-size: 12px; color: var(--fg); background: rgba(12, 16, 36, 0.78); border: 1px solid var(--line); padding: 3px 10px; border-radius: 6px; }
 .tip { font-size: 12.5px; line-height: 1.5; color: var(--fg); background: rgba(12, 16, 36, 0.78); border: 1px solid var(--line); padding: 4px 11px; border-radius: 6px; text-align: center; max-width: 36em; }
 .tip b { color: var(--accent); font-weight: 700; }
 
@@ -404,6 +406,7 @@ button { font: inherit; color: inherit; }
 </div>
 
 <script src="engine.js"></script>
+<script src="bot.js"></script>
 <script src="skins.js"></script>
 <script src="records.js"></script>
 <script src="online.js"></script>
@@ -435,6 +438,12 @@ button { font: inherit; color: inherit; }
   // an invite link (?room=1234) opens the online lobby with the room number filled in
   let roomParam = '';
   try { const c = new URLSearchParams(location.search).get('room'); if (c && /^\d{4}$/.test(c)) { roomParam = c; modeKey = 'online'; } } catch (e) { /* ignore */ }
+  // watch mode (?demo): a test bot (bot.js) plays the near side against R-11, for comparing how rallies look
+  // ?demo=far: the bot steps back from the table much more often, to watch looping rallies
+  let demo = false, demoFar = false;
+  try { const q = new URLSearchParams(location.search); demo = q.has('demo') && !!window.R11Bot; demoFar = q.get('demo') === 'far'; } catch (e) { /* ignore */ }
+  if (demo) { modeKey = 'cpu'; roomParam = ''; vibeOn = false; } // nobody is holding the phone: no vibration
+  const demoBot = demo ? window.R11Bot.create({ mix: { smash: 0.12, drop: 0.06, loop: 0.35, far: demoFar ? 0.7 : 0.25 } }) : null;
   // the engine mode behind the menu: online play only becomes a two-player game once both devices are connected
   const menuMode = () => (modeKey === 'pvp' ? 'pvp' : 'cpu');
   // two-player match length: 1 game, best of 3 or best of 5
@@ -495,9 +504,10 @@ button { font: inherit; color: inherit; }
     if (pvp) { fitTopCamera(); return; }
     cam.rot = false; cam.x = 0;
     const t = clamp((H / W - 0.85) / (1.9 - 0.85), 0, 1);
-    cam.y = 1.3 + (2.5 - 1.3) * t; cam.z = 3.55 + (3.0 - 3.55) * t; cam.pitch = ((20 + 12 * t) * Math.PI) / 180;
+    // behind and above the player, high enough that the player's body sits below the table instead of covering it
+    cam.y = 2.1 + (2.9 - 2.1) * t; cam.z = 5.2 + (4.9 - 5.2) * t; cam.pitch = ((22 + 10 * t) * Math.PI) / 180;
     sp = Math.sin(cam.pitch); cp = Math.cos(cam.pitch);
-    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9]];
+    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [-0.95, FLOOR, 2.3], [0.95, FLOOR, 2.3], [-0.8, 0.75, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9]];
     let maxX = 0, tmin = Infinity, tmax = -Infinity;
     for (const [x, y, z] of pts) {
       const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = -dy * sp - dz * cp, u = dy * cp - dz * sp;
@@ -506,6 +516,18 @@ button { font: inherit; color: inherit; }
     const mt = clamp(H * 0.15, 92, 128), mb = clamp(H * 0.1, 58, 96);
     f = Math.max(1, Math.min((W / 2 - 8) / maxX, (H - mt - mb) / (tmax - tmin)));
     cx0 = W / 2; cy0 = (mt + H - mb) / 2 + (f * (tmax + tmin)) / 2;
+    camBase.y = cam.y; camBase.z = cam.z; placeCamera();
+  }
+  // 退台時鏡頭跟著玩家往後退，玩家才不會跑出畫面；球桌跟著變小，看得出離桌多遠
+  const camBase = { y: 0, z: 0 };
+  let camOff = 0;
+  function placeCamera() { cam.z = camBase.z + camOff; cam.y = camBase.y; }
+  function followCamera(dt) {
+    if (isLocalPvp()) return;
+    const b = game.pad.body, want = b ? clamp(b.z - 2.05, 0, 2.2) : 0;
+    if (Math.abs(want - camOff) < 0.004) return;
+    camOff += (want - camOff) * (1 - Math.exp(-dt * 6));
+    placeCamera(); buildArena(); buildTable(); buildNet(); // 背景、球桌、網子是預先畫好的，鏡頭動了要重畫
   }
 
   // ---------------- drawing helpers ----------------
@@ -518,55 +540,235 @@ button { font: inherit; color: inherit; }
   }
 
   // ---------------- static layers ----------------
-  const layers = { bg: document.createElement('canvas'), table: document.createElement('canvas'), net: document.createElement('canvas') };
+  const layers = { back: document.createElement('canvas'), bg: document.createElement('canvas'), table: document.createElement('canvas'), net: document.createElement('canvas'), beams: document.createElement('canvas'), post: document.createElement('canvas') };
   function layerCtx(c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); return x; }
 
-  function buildArena() {
-    if (game.mode === 'pvp') { buildArenaTop(); return; }
-    const c = layerCtx(layers.bg);
-    const wallBase = proj(0, FLOOR, -4.4).y;
-    let g = c.createLinearGradient(0, 0, 0, wallBase);
-    g.addColorStop(0, '#080b1c'); g.addColorStop(1, '#1a2152');
-    c.fillStyle = g; c.fillRect(0, 0, W, wallBase + 1);
-    g = c.createLinearGradient(0, wallBase, 0, H);
-    g.addColorStop(0, '#171d47'); g.addColorStop(1, '#262c5c');
-    c.fillStyle = g; c.fillRect(0, wallBase, W, H - wallBase);
-    // ceiling lights on the wall
-    for (let k = -3; k <= 3; k++) {
-      const L = proj(k * 1.6, 2.6, -4.4);
-      const rg = c.createRadialGradient(L.x, L.y, 0, L.x, L.y, 40 * L.s / 100 + 14);
-      rg.addColorStop(0, 'rgba(255,236,200,0.55)'); rg.addColorStop(1, 'rgba(255,236,200,0)');
-      c.fillStyle = rg; c.beginPath(); c.arc(L.x, L.y, 40 * L.s / 100 + 14, 0, Math.PI * 2); c.fill();
+  // ---------------- art: CGI film look ----------------
+  // 畫風：CGI 電影質感（像動畫電影的一格）。顏色都集中在 ART：青橙調色——暗部偏青藍、亮部偏暖橘。
+  // 重的效果（景深模糊、體積光、暗角、底片顆粒）都預先畫在靜態圖層，每幀只貼上去，手機才跑得動。
+  const ART = {
+    wallTop: '#03080d', wallBot: '#0a2531', haze: 'rgba(80,170,190,0.10)',
+    stand: '#0c2632', standLit: '#174555', crowd: ['#2a4c58', '#1c3a46', '#33596a'], crowdLit: ['#ffcf8a', '#8fe3f0', '#fff4e0', '#ff9a6b'],
+    truss: '#1b2a33', lamp: '#fff3dc', lampGlow: '255,214,160', flare: '120,200,255',
+    floorFar: '#2a1410', floorNear: '#5c2a1b', court: '#7a3624', courtFar: '#3c1a12', courtLine: 'rgba(255,226,200,0.22)',
+    barrier: '#0a3040', barrierLit: '#155a70', barrierEdge: 'rgba(150,235,255,0.55)', barrierText: 'rgba(215,248,255,0.9)',
+    pool: '255,190,130',
+    topFar: '#0f3570', topNear: '#2160b4', topHot: 'rgba(205,232,255,0.42)', edgeTop: '#16407e', edgeBot: '#081a3a', line: '#f6f8fc',
+    legHi: '#9aa6b8', legMid: '#4a5466', legLo: '#151a24',
+    netMesh: 'rgba(4,10,22,0.55)', netLine: 'rgba(190,220,240,0.22)', tape: '#f8fafd', post: ['#c3ccd8', '#4b5566', '#171c26'],
+    vignette: 'rgba(0,3,8,0.7)', grain: 0.028, warm: 'rgba(255,150,70,0.05)',
+    beam: '255,220,170', ballGlow: '255,240,210',
+  };
+  // 固定種子的亂數：觀眾席、散景每次畫出來都一樣，視窗縮放時不會跳
+  function seeded(a) { return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // 便宜的模糊（景深）：縮小畫再放大。不用 ctx.filter，舊的 Safari 也一樣
+  function softCopy(src, k) {
+    const w = Math.max(1, Math.round(src.width / k)), h = Math.max(1, Math.round(src.height / k));
+    const t = document.createElement('canvas'); t.width = w; t.height = h;
+    const x = t.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, w, h);
+    return t;
+  }
+  const BACK_Z = -7.2, LAMP_Y = 3.6; // 後面的牆、天花板燈架的位置（公尺）
+  const lampsAt = () => [-3.2, -1.6, 0, 1.6, 3.2].map((x) => ({ x, y: LAMP_Y, z: -0.4 }));
+
+  // 遠景：牆、觀眾席、燈架、散景。只在視窗大小改變時畫一次（鏡頭往後退時不重畫，遠景本來就幾乎不動）
+  function buildBack() {
+    const c = layerCtx(layers.back);
+    let g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, ART.wallTop); g.addColorStop(0.6, ART.wallBot); g.addColorStop(1, ART.wallBot);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // 觀眾席：先畫在另一張畫布，再整張糊掉（景深），看起來在很遠的地方
+    const s = document.createElement('canvas'); s.width = layers.back.width; s.height = layers.back.height;
+    const x = s.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const rnd = seeded(11);
+    for (let row = 0; row < 7; row++) {
+      const z = BACK_Z + 0.2 + row * 0.0, y0 = FLOOR + 0.9 + row * 0.42, y1 = y0 + 0.42;
+      const a = proj(-9, y0, z - row * 0.5), b = proj(9, y0, z - row * 0.5), d = proj(9, y1, z - row * 0.5), e = proj(-9, y1, z - row * 0.5);
+      quad(x, a, b, d, e); x.fillStyle = row % 2 ? ART.stand : ART.standLit; x.fill();
+      // 觀眾：一顆顆頭和肩膀的剪影，少數被燈照到或拿著手機發亮
+      for (let k = 0; k < 70; k++) {
+        if (rnd() < 0.25) continue;
+        const px = -8.6 + (17.2 * k) / 70 + (rnd() - 0.5) * 0.1, P = proj(px, y0 + 0.2, z - row * 0.5), r = Math.max(1, 0.12 * P.s);
+        const lit = rnd() < 0.08;
+        x.fillStyle = lit ? ART.crowdLit[(rnd() * ART.crowdLit.length) | 0] : ART.crowd[(rnd() * ART.crowd.length) | 0];
+        x.beginPath(); x.arc(P.x, P.y - r * 1.2, r * 0.75, 0, Math.PI * 2); x.fill();
+        x.fillRect(P.x - r * 1.1, P.y - r * 0.5, r * 2.2, r * 1.6);
+      }
     }
-    // court boundary on the floor
-    c.strokeStyle = 'rgba(255,255,255,0.09)'; c.lineWidth = 1.2;
-    quad(c, proj(-2.6, FLOOR, -3.0), proj(2.6, FLOOR, -3.0), proj(2.6, FLOOR, 3.2), proj(-2.6, FLOOR, 3.2)); c.stroke();
-    // surround barriers behind the robot
-    const bh = 0.72, bz = -3.0;
+    c.drawImage(softCopy(s, 5), 0, 0, W, H);
+    // 散景光圈：遠處的燈和閃光，糊成一顆顆圓
+    const rb = seeded(29);
+    c.globalCompositeOperation = 'screen';
+    for (let k = 0; k < 26; k++) {
+      const P = proj(-8 + rb() * 16, FLOOR + 1 + rb() * 3, BACK_Z - rb() * 2), r = 3 + rb() * 9;
+      const col = ART.crowdLit[(rb() * ART.crowdLit.length) | 0];
+      const bg = c.createRadialGradient(P.x, P.y, 0, P.x, P.y, r);
+      bg.addColorStop(0, col); bg.addColorStop(0.7, col); bg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = 0.12 + rb() * 0.18; c.fillStyle = bg; c.beginPath(); c.arc(P.x, P.y, r, 0, Math.PI * 2); c.fill();
+    }
+    c.globalAlpha = 1;
+    // 霧氣：場館中段淡淡的青色空氣
+    g = c.createLinearGradient(0, proj(0, LAMP_Y, BACK_Z).y, 0, proj(0, FLOOR, BACK_Z).y);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, ART.haze);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    // 燈架和燈：亮點加一點光暈、橫向的變形光斑
+    const T0 = proj(-4.6, LAMP_Y + 0.12, -0.4), T1 = proj(4.6, LAMP_Y + 0.12, -0.4);
+    c.globalCompositeOperation = 'source-over';
+    c.strokeStyle = ART.truss; c.lineWidth = Math.max(2, 0.08 * T0.s); c.beginPath(); c.moveTo(T0.x, T0.y); c.lineTo(T1.x, T1.y); c.stroke();
+    c.globalCompositeOperation = 'screen';
+    for (const L of lampsAt()) {
+      const P = proj(L.x, L.y, L.z); if (P.s <= 0) continue;
+      const r = Math.max(10, 0.9 * P.s);
+      let lg = c.createRadialGradient(P.x, P.y, 0, P.x, P.y, r);
+      lg.addColorStop(0, `rgba(${ART.lampGlow},0.9)`); lg.addColorStop(0.15, `rgba(${ART.lampGlow},0.35)`); lg.addColorStop(1, `rgba(${ART.lampGlow},0)`);
+      c.fillStyle = lg; c.fillRect(P.x - r, P.y - r, 2 * r, 2 * r);
+      c.fillStyle = ART.lamp; c.beginPath(); c.arc(P.x, P.y, Math.max(2, 0.06 * P.s), 0, Math.PI * 2); c.fill();
+      lg = c.createLinearGradient(P.x - r * 2.4, 0, P.x + r * 2.4, 0);
+      lg.addColorStop(0, `rgba(${ART.flare},0)`); lg.addColorStop(0.5, `rgba(${ART.flare},0.35)`); lg.addColorStop(1, `rgba(${ART.flare},0)`);
+      c.fillStyle = lg; c.fillRect(P.x - r * 2.4, P.y - 1, r * 4.8, 2);
+    }
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  // 體積光：燈往球桌照下來的光束，算繪時用 screen 疊在最上面（像空氣裡的光）
+  function buildBeams() {
+    const c = layerCtx(layers.beams);
+    for (const L of lampsAt()) {
+      if (Math.abs(L.x) > 2) continue;
+      const P = proj(L.x, L.y, L.z), a = proj(L.x * 0.4 - 1.3, 0, 0), b = proj(L.x * 0.4 + 1.3, 0, 0);
+      const g = c.createLinearGradient(0, P.y, 0, a.y);
+      g.addColorStop(0, `rgba(${ART.beam},0.16)`); g.addColorStop(0.7, `rgba(${ART.beam},0.05)`); g.addColorStop(1, `rgba(${ART.beam},0)`);
+      c.fillStyle = g; c.beginPath(); c.moveTo(P.x - 3, P.y); c.lineTo(P.x + 3, P.y); c.lineTo(b.x, b.y); c.lineTo(a.x, a.y); c.closePath(); c.fill();
+    }
+  }
+
+  // 最上層：暗角、中間微亮、暖色調色、底片顆粒
+  function buildPost() {
+    const c = layerCtx(layers.post), T = proj(0, 0, 0);
+    let g = c.createRadialGradient(W / 2, T.y, Math.min(W, H) * 0.25, W / 2, H * 0.55, Math.max(W, H) * 0.8);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, ART.vignette);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.fillStyle = ART.warm; c.fillRect(0, 0, W, H);
+    // 顆粒：小張的雜訊放大鋪滿（解析度低一點比較像底片，也比較省）
+    const n = document.createElement('canvas'); n.width = 160; n.height = 160;
+    const x = n.getContext('2d'), im = x.createImageData(160, 160), rnd = seeded(5);
+    for (let i = 0; i < im.data.length; i += 4) { const v = rnd() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255 * ART.grain; }
+    x.putImageData(im, 0, 0);
+    c.fillStyle = c.createPattern(n, 'repeat'); c.fillRect(0, 0, W, H);
+  }
+
+  // 地板、圍板、球桌的影子（鏡頭往後退時要重畫）
+  function buildArenaCgi() {
+    const c = layerCtx(layers.bg);
+    // 地板：遠處暗、近處被燈照亮的暖色運動地墊
+    const zn = cam.z - 0.6; // 地板只畫到鏡頭前面，再近投影會翻過來
+    const fFar = proj(0, FLOOR, -4.4), fNear = proj(0, FLOOR, zn);
+    let g = c.createLinearGradient(0, fFar.y, 0, Math.max(fFar.y + 1, fNear.y));
+    g.addColorStop(0, ART.floorFar); g.addColorStop(1, ART.floorNear);
+    quad(c, proj(-12, FLOOR, -4.4), proj(12, FLOOR, -4.4), proj(12, FLOOR, zn), proj(-12, FLOOR, zn)); c.fillStyle = g; c.fill();
+    // 比賽區的地墊和白邊
+    g = c.createLinearGradient(0, proj(0, FLOOR, -4.1).y, 0, proj(0, FLOOR, 4.6).y);
+    g.addColorStop(0, ART.courtFar); g.addColorStop(1, ART.court);
+    const cz = Math.min(4.6, zn), cA = proj(-2.6, FLOOR, -4.1), cB = proj(2.6, FLOOR, -4.1), cC = proj(2.6, FLOOR, cz), cD = proj(-2.6, FLOOR, cz);
+    quad(c, cA, cB, cC, cD); c.fillStyle = g; c.fill();
+    c.strokeStyle = ART.courtLine; c.lineWidth = 1.4; c.stroke();
+    // 燈光照在地上的光池（球桌下面最亮）
+    const T = proj(0, FLOOR, 0), pr = Math.abs(proj(3, FLOOR, 0).x - T.x);
+    g = c.createRadialGradient(T.x, T.y, 0, T.x, T.y, pr);
+    g.addColorStop(0, `rgba(${ART.pool},0.28)`); g.addColorStop(1, `rgba(${ART.pool},0)`);
+    c.save(); c.translate(T.x, T.y); c.scale(1, 0.45); c.translate(-T.x, -T.y); c.fillStyle = g; c.beginPath(); c.arc(T.x, T.y, pr, 0, Math.PI * 2); c.fill(); c.restore();
+    // 圍板：R-11 後面一整排，上緣有一條冷色的邊光
+    const bh = 0.72, bz = -4.1;
     for (let i = -3; i < 3; i++) {
       const x0 = i * 1.4, x1 = x0 + 1.36;
       const a = proj(x0, FLOOR, bz), b = proj(x1, FLOOR, bz), t1 = proj(x1, FLOOR + bh, bz), t0 = proj(x0, FLOOR + bh, bz);
       const bg = c.createLinearGradient(0, t0.y, 0, a.y);
-      bg.addColorStop(0, '#24479a'); bg.addColorStop(1, '#162f6b');
+      bg.addColorStop(0, ART.barrierLit); bg.addColorStop(1, ART.barrier);
       quad(c, a, b, t1, t0); c.fillStyle = bg; c.fill();
-      c.strokeStyle = 'rgba(160,190,255,0.35)'; c.lineWidth = 1; c.stroke();
+      c.strokeStyle = ART.barrierEdge; c.lineWidth = 1.2; c.beginPath(); c.moveTo(t0.x, t0.y); c.lineTo(t1.x, t1.y); c.stroke();
       const mid = proj((x0 + x1) / 2, FLOOR + bh * 0.5, bz), word = i % 2 ? 'R-11' : 'TABLE TENNIS';
       c.save(); quad(c, a, b, t1, t0); c.clip();
-      c.fillStyle = 'rgba(235,242,255,0.85)'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = ART.barrierText; c.textAlign = 'center'; c.textBaseline = 'middle';
       let fs = Math.max(6, bh * 0.42 * mid.s);
       c.font = `800 ${fs}px "Saira Condensed", "Arial Narrow", sans-serif`;
       const room = Math.abs(b.x - a.x) * 0.78, wd = c.measureText(word).width;
       if (wd > room) { fs *= room / wd; c.font = `800 ${fs}px "Saira Condensed", "Arial Narrow", sans-serif`; }
       c.fillText(word, mid.x, mid.y); c.restore();
     }
-    // spotlight on the playing area
-    const T = proj(0, 0, 0);
-    const rg = c.createRadialGradient(T.x, T.y, 10, T.x, T.y, Math.max(W, H) * 0.65);
-    rg.addColorStop(0, 'rgba(150,175,255,0.16)'); rg.addColorStop(1, 'rgba(150,175,255,0)');
-    c.fillStyle = rg; c.fillRect(0, 0, W, H);
-    // table shadow and legs
-    quad(c, proj(-HX - 0.12, FLOOR, -HZ - 0.12), proj(HX + 0.12, FLOOR, -HZ - 0.12), proj(HX + 0.12, FLOOR, HZ + 0.12), proj(-HX - 0.12, FLOOR, HZ + 0.12));
-    c.fillStyle = 'rgba(0,0,0,0.38)'; c.fill();
+    // 球桌的影子：幾層越來越大、越來越淡，邊緣是軟的（環境遮蔽）
+    for (let k = 0; k < 5; k++) {
+      const e = 0.04 + k * 0.07;
+      quad(c, proj(-HX - e, FLOOR, -HZ - e), proj(HX + e, FLOOR, -HZ - e), proj(HX + e, FLOOR, HZ + e), proj(-HX - e, FLOOR, HZ + e));
+      c.fillStyle = `rgba(0,0,0,${0.16 - k * 0.025})`; c.fill();
+    }
+  }
+
+  // 球桌：桌面有燈的反光、前緣有厚度、桌腳是金屬
+  function buildTableCgi() {
+    const c = layerCtx(layers.table);
+    for (const sz of [-1, 1]) for (const sx of [-1, 1]) {
+      const a = proj(sx * (HX - 0.14), -0.05, sz * (HZ - 0.32)), b = proj(sx * (HX - 0.14), FLOOR, sz * (HZ - 0.32)), w = Math.max(2, 0.05 * a.s);
+      const lg = c.createLinearGradient(a.x - w / 2, 0, a.x + w / 2, 0);
+      lg.addColorStop(0, ART.legHi); lg.addColorStop(0.45, ART.legMid); lg.addColorStop(1, ART.legLo);
+      c.strokeStyle = lg; c.lineWidth = w; c.lineCap = 'butt'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    }
+    // 桌子底下的橫桿（暗）
+    quad(c, proj(-HX + 0.1, -0.03, -HZ + 0.3), proj(HX - 0.1, -0.03, -HZ + 0.3), proj(HX - 0.1, -0.06, HZ - 0.3), proj(-HX + 0.1, -0.06, HZ - 0.3));
+    c.fillStyle = 'rgba(2,6,14,0.55)'; c.fill();
+    const A = proj(-HX, 0, -HZ), B = proj(HX, 0, -HZ), C = proj(HX, 0, HZ), D = proj(-HX, 0, HZ);
+    // 前緣的厚度：上亮下暗
+    const E1 = proj(HX, -0.045, HZ), E0 = proj(-HX, -0.045, HZ);
+    let g = c.createLinearGradient(0, D.y, 0, E0.y);
+    g.addColorStop(0, ART.edgeTop); g.addColorStop(1, ART.edgeBot);
+    quad(c, D, C, E1, E0); c.fillStyle = g; c.fill();
+    g = c.createLinearGradient(0, A.y, 0, D.y);
+    g.addColorStop(0, ART.topFar); g.addColorStop(1, ART.topNear);
+    quad(c, A, B, C, D); c.fillStyle = g; c.fill();
+    // 燈的反光：一大塊柔和的亮斑，加上靠近球網的環境遮蔽
+    c.save(); quad(c, A, B, C, D); c.clip();
+    const hp = proj(0.15, 0, -0.35), hr = Math.abs(C.x - D.x) * 0.75;
+    g = c.createRadialGradient(hp.x, hp.y, 2, hp.x, hp.y, hr);
+    g.addColorStop(0, ART.topHot); g.addColorStop(1, 'rgba(205,232,255,0)');
+    c.save(); c.translate(hp.x, hp.y); c.scale(1, 0.55); c.translate(-hp.x, -hp.y); c.fillStyle = g; c.fillRect(0, 0, W, H / 0.55); c.restore();
+    const n0 = proj(0, 0, -0.08), n1 = proj(0, 0, 0.12);
+    g = c.createLinearGradient(0, n0.y, 0, n1.y);
+    g.addColorStop(0, 'rgba(0,6,20,0)'); g.addColorStop(0.5, 'rgba(0,6,20,0.28)'); g.addColorStop(1, 'rgba(0,6,20,0)');
+    c.fillStyle = g; c.fillRect(0, n0.y, W, n1.y - n0.y);
+    c.restore();
+    // 白邊（2 公分）和中線（3 毫米），前緣再加一條細細的高光
+    const L = 0.02; c.fillStyle = ART.line;
+    quad(c, proj(-HX, 0, HZ), proj(HX, 0, HZ), proj(HX, 0, HZ - L), proj(-HX, 0, HZ - L)); c.fill();
+    quad(c, proj(-HX, 0, -HZ), proj(HX, 0, -HZ), proj(HX, 0, -HZ + L), proj(-HX, 0, -HZ + L)); c.fill();
+    quad(c, proj(-HX, 0, -HZ), proj(-HX + L, 0, -HZ), proj(-HX + L, 0, HZ), proj(-HX, 0, HZ)); c.fill();
+    quad(c, proj(HX - L, 0, -HZ), proj(HX, 0, -HZ), proj(HX, 0, HZ), proj(HX - L, 0, HZ)); c.fill();
+    const m0 = proj(0, 0, -HZ), m1 = proj(0, 0, HZ);
+    c.strokeStyle = 'rgba(246,248,252,0.75)'; c.lineWidth = 1; c.beginPath(); c.moveTo(m0.x, m0.y); c.lineTo(m1.x, m1.y); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(D.x, D.y + 1); c.lineTo(C.x, C.y + 1); c.stroke();
+  }
+
+  // 球網：半透明的網目、亮白的網帶、金屬網柱
+  function buildNetCgi() {
+    const c = layerCtx(layers.net);
+    const a = proj(-NET_X, 0, 0), b = proj(NET_X, 0, 0), t1 = proj(NET_X, NET_H, 0), t0 = proj(-NET_X, NET_H, 0);
+    const g = c.createLinearGradient(0, t0.y, 0, a.y);
+    g.addColorStop(0, 'rgba(4,10,22,0.35)'); g.addColorStop(1, ART.netMesh);
+    quad(c, a, b, t1, t0); c.fillStyle = g; c.fill();
+    c.strokeStyle = ART.netLine; c.lineWidth = 1; c.beginPath();
+    for (let x = -NET_X; x <= NET_X + 1e-6; x += 0.04) { const p = proj(x, 0, 0), q = proj(x, NET_H, 0); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); }
+    for (let y = 0.03; y < NET_H; y += 0.03) { const p = proj(-NET_X, y, 0), q = proj(NET_X, y, 0); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); }
+    c.stroke();
+    quad(c, proj(-NET_X, NET_H - 0.016, 0), proj(NET_X, NET_H - 0.016, 0), proj(NET_X, NET_H, 0), proj(-NET_X, NET_H, 0)); c.fillStyle = ART.tape; c.fill();
+    for (const sx of [-1, 1]) {
+      const p0 = proj(sx * NET_X, -0.045, 0), p1 = proj(sx * NET_X, NET_H + 0.012, 0), w = Math.max(2, 0.022 * p0.s);
+      const pg = c.createLinearGradient(p0.x - w / 2, 0, p0.x + w / 2, 0);
+      pg.addColorStop(0, ART.post[0]); pg.addColorStop(0.5, ART.post[1]); pg.addColorStop(1, ART.post[2]);
+      c.strokeStyle = pg; c.lineWidth = w; c.lineCap = 'round'; c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.stroke();
+    }
+  }
+
+  function buildArena() {
+    if (isLocalPvp()) { buildArenaTop(); return; } // 連線對戰也是從身後看，跟打 R-11 一樣用 CGI 球場
+    buildArenaCgi();
   }
 
   // two-player floor seen from above: each player's half is tinted in their colour and labelled
@@ -587,11 +789,11 @@ button { font: inherit; color: inherit; }
     // table shadow, light from the -x side
     quad(c, proj(-HX + 0.2, FLOOR, -HZ - 0.04), proj(HX + 0.26, FLOOR, -HZ - 0.04), proj(HX + 0.26, FLOOR, HZ + 0.04), proj(-HX + 0.2, FLOOR, HZ + 0.04));
     c.fillStyle = 'rgba(0,0,0,0.4)'; c.fill();
-    // "玩家 1" / "玩家 2" on the floor behind each end, upright for whoever stands there
+    // "玩家 1" / "玩家 2" on the floor beside each end (left of whoever stands there, so the person doesn't cover it), upright for them
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.font = `900 ${Math.round(clamp(f0 * 0.11, 12, 18))}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
     for (const [s, label, col] of [[1, '玩家 1', 'rgba(255,182,39,0.4)'], [-1, '玩家 2', 'rgba(62,230,207,0.4)']]) {
-      const P = proj(0, FLOOR, s * 2.3);
+      const P = proj(-s * 1.0, FLOOR, s * 1.95);
       c.save(); c.translate(P.x, P.y);
       if (!cam.rot && s < 0) c.rotate(Math.PI);
       c.fillStyle = col; c.fillText(label, 0, 0); c.restore();
@@ -599,6 +801,7 @@ button { font: inherit; color: inherit; }
   }
 
   function buildTable() {
+    if (!isLocalPvp()) { buildTableCgi(); return; }
     const c = layerCtx(layers.table);
     // legs (near pair visible below the front edge)
     c.lineCap = 'butt';
@@ -608,9 +811,7 @@ button { font: inherit; color: inherit; }
     }
     const A = proj(-HX, 0, -HZ), B = proj(HX, 0, -HZ), C = proj(HX, 0, HZ), D = proj(-HX, 0, HZ);
     quad(c, D, C, proj(HX, -0.04, HZ), proj(-HX, -0.04, HZ)); c.fillStyle = '#11346a'; c.fill();
-    const tg = c.createLinearGradient(0, A.y, 0, D.y);
-    tg.addColorStop(0, '#174483'); tg.addColorStop(1, '#2366b8');
-    quad(c, A, B, C, D); c.fillStyle = game.mode === 'pvp' ? '#1f5aa6' : tg; c.fill(); // seen from above: one even colour
+    quad(c, A, B, C, D); c.fillStyle = '#1f5aa6'; c.fill(); // seen from above: one even colour
     // sheen
     c.save(); quad(c, A, B, C, D); c.clip();
     const sh = proj(0.25, 0, 0.3), sg = c.createRadialGradient(sh.x, sh.y, 4, sh.x, sh.y, Math.abs(C.x - D.x) * 0.7);
@@ -641,82 +842,287 @@ button { font: inherit; color: inherit; }
     }
   }
   function buildNet() {
-    if (game.mode === 'pvp') { buildNetTop(); return; }
-    const c = layerCtx(layers.net);
-    const a = proj(-NET_X, 0, 0), b = proj(NET_X, 0, 0), t1 = proj(NET_X, NET_H, 0), t0 = proj(-NET_X, NET_H, 0);
-    quad(c, a, b, t1, t0); c.fillStyle = 'rgba(6,10,26,0.5)'; c.fill();
-    c.strokeStyle = 'rgba(200,210,240,0.2)'; c.lineWidth = 1; c.beginPath();
-    for (let x = -NET_X; x <= NET_X + 1e-6; x += 0.045) { const p = proj(x, 0, 0), q = proj(x, NET_H, 0); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); }
-    for (let y = 0.035; y < NET_H; y += 0.035) { const p = proj(-NET_X, y, 0), q = proj(NET_X, y, 0); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); }
-    c.stroke();
-    quad(c, proj(-NET_X, NET_H - 0.016, 0), proj(NET_X, NET_H - 0.016, 0), proj(NET_X, NET_H, 0), proj(-NET_X, NET_H, 0)); c.fillStyle = '#f2f5fb'; c.fill();
-    for (const sx of [-1, 1]) {
-      const p0 = proj(sx * NET_X, -0.045, 0), p1 = proj(sx * NET_X, NET_H + 0.012, 0);
-      c.strokeStyle = '#2c3048'; c.lineWidth = Math.max(2, 0.02 * p0.s); c.lineCap = 'round';
-      c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.stroke();
-    }
+    if (isLocalPvp()) { buildNetTop(); return; }
+    buildNetCgi();
   }
 
   function resize() {
     const r = gameEl.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height); dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-    fitCamera(); buildArena(); buildTable(); buildNet();
+    builtTop = isLocalPvp();
+    fitCamera(); buildArena(); buildTable(); buildNet(); buildStill();
+  }
+  let builtTop = null; // 上次畫好的是俯視（兩人共用一台）還是從身後看；換模式時要整個重畫
+  // 遠景、光束、暗角只跟視窗大小有關（雙人俯視時不用）
+  function buildStill() {
+    if (isLocalPvp()) return;
+    const k = camOff; camOff = 0; placeCamera();
+    buildBack(); buildBeams(); buildPost();
+    camOff = k; placeCamera();
   }
 
-  // ---------------- robot ----------------
-  function robotAnchor() { const r = game.robot; return { x: r.x * 0.75 - 0.24, z: Math.min(r.z - 0.38, -1.62) }; }
-  // the robot's body is drawn as a flat sprite in the skin's local frame (cm, y down, origin at table height)
-  function drawRobotBody(now) {
-    const r = game.robot, A = robotAnchor(), skin = oppSkin();
-    const O = proj(A.x, 0, A.z), U = proj(A.x, 1, A.z);
+  // ---------------- the player: a person holding the paddle ----------------
+  // 3D 骨架（公尺，跟 engine.js 同一套座標）投影到畫面上畫。身體位置和正反手來自 engine.js 的 pad.body，
+  // 這裡只決定姿勢：重心、轉腰、手臂（兩節關節反推）、腳步（腳踩穩了才換腳，不會在地上滑）。
+  // 骨架先在「自己的視角」算（X 朝自己右手邊、Z 朝自己背後、臉朝 -Z），最後才轉成世界座標。
+  // 每種材質三階：[邊光（燈從前上方照過來，人是逆光，上緣亮）, 底色, 陰影]
+  const PL = {
+    shirt: ['#ffd99a', '#ee9f36', '#8f5212'], shorts: ['#6a78b8', '#262d5a', '#0e1230'], skin: ['#ffe4c8', '#e6b087', '#93603f'],
+    hair: ['#7a5644', '#2b1d16', '#0c0806'], shoe: ['#ffffff', '#e4e7ef', '#8d94a8'], sock: ['#ffffff', '#eef0f5', '#aeb4c4'],
+    wood: '#c99357', red: '#d7263d', black: '#1b1b22',
+  };
+  const PL2 = Object.assign({}, PL, { // 兩人對打的玩家 2：青綠色上衣、深灰短褲、黑短髮
+    shirt: ['#c4fff4', '#2fc4ab', '#0d5a4d'], shorts: ['#7b8796', '#2c3440', '#10151c'], hair: ['#4b4b58', '#16161c', '#050508'],
+  });
+  const v3 = (x, y, z) => ({ x, y, z });
+  const vadd = (a, b, k) => v3(a.x + b.x * (k === undefined ? 1 : k), a.y + b.y * (k === undefined ? 1 : k), a.z + b.z * (k === undefined ? 1 : k));
+  const vsub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+  const vlen = (a) => Math.hypot(a.x, a.y, a.z);
+  const vnorm = (a) => { const l = vlen(a) || 1; return v3(a.x / l, a.y / l, a.z / l); };
+  const vdot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const vlerp = (a, b, t) => v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+  // 兩節骨頭（大腿＋小腿、上臂＋前臂）從根部 A 伸到目標 T，中間的關節往 pole 方向彎；搆不到時伸直
+  function ik(A, T, l1, l2, pole) {
+    let d = vsub(T, A), L = vlen(d);
+    const maxL = (l1 + l2) * 0.998;
+    if (L > maxL) { T = vadd(A, vnorm(d), maxL); d = vsub(T, A); L = maxL; }
+    L = Math.max(L, Math.abs(l1 - l2) + 0.01);
+    const u = vnorm(d), pp = vnorm(vsub(pole, v3(u.x * vdot(pole, u), u.y * vdot(pole, u), u.z * vdot(pole, u))));
+    const a = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    return { J: vadd(vadd(A, u, a), pp, h), T };
+  }
+  const feetOf = new WeakMap(); // 每個人兩隻腳踩在哪裡（世界座標），換腳時記下起點和開始時間
+  function playerPose(p, now) {
+    const b = p.body, s = b.s, fh = b.hand === 'fh';
+    const toW = (q) => v3(b.x + s * q.x, q.y, b.z + s * q.z); // 自己的視角 → 世界座標
+    const loc = (x, y, z) => v3(s * (x - b.x), y, s * (z - b.z)); // 世界座標 → 自己的視角
+    const P = loc(p.x, p.y, p.z);
+    // 拉球的路徑：拍子往後拉（引拍）時往下沉到膝蓋高度，往前揮時一路往上，碰到球的地方就是引擎裡拍子的位置。
+    //   正手：引到右後下方；反手：引到肚子前、左腰旁邊，動作比較小
+    const back = P.z + 0.34, bk = clamp((P.z + 0.33) / 0.25, 0, 1);
+    // 揮拍後的收拍：擊球後拍子很快往前上方送出去，再慢慢回到準備位置（正手收到額頭前、反手收到右肩前）
+    const q = p.swing > 0 ? 1 - p.swing : 0;
+    const fol = reduced ? 0 : q <= 0 ? 0 : q < 0.4 ? Math.sin((q / 0.4) * Math.PI / 2) : Math.cos(((q - 0.4) / 0.6) * Math.PI / 2);
+    const Pv = vadd(vadd(P, fh ? v3(0.12, -0.34, 0.08) : v3(-0.12, -0.15, 0.05), bk), fh ? v3(-0.38, 0.48, -0.12) : v3(0.32, 0.34, -0.2), fol);
+    // 轉腰：正手引拍（拍子往後、往右）時身體往右轉，反手引拍往左轉；收拍時轉回去
+    let yaw = fh ? clamp(back * 2.1 + (P.x - 0.42) * 0.6, -0.45, 0.95) - 0.75 * fol : clamp(-back * 1.3, -0.55, 0.3) + 0.45 * fol;
+    if (reduced) yaw *= 0.6;
+    // 球低的時候蹲低；引拍時重心再壓低，收拍時站起來一點
+    const crouch = 0.05 + 0.06 * clamp((0.25 - P.y) / 0.35, 0, 1) + (fh ? 0.07 : 0.04) * bk - 0.03 * fol;
+    const hipY = FLOOR + 0.76 - crouch, lean = 0.36 + crouch * 1.2;
+    const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw));
+    const py = yaw * 0.45, rightH = v3(Math.cos(py), 0, Math.sin(py));
+    const up = v3(0, 1, 0);
+    const hip = v3(clamp(P.x * 0.06, -0.04, 0.05), hipY, 0);
+    const sc = vadd(vadd(hip, up, 0.5 * Math.cos(lean)), fwd, 0.5 * Math.sin(lean));
+    sc.x += clamp((P.x - (fh ? 0.45 : -0.05)) * 0.12, -0.06, 0.08); // 拍子搆遠時上身往那邊傾
+    const shR = vadd(sc, right, 0.19), shL = vadd(sc, right, -0.19);
+    const neck = vadd(sc, up, 0.07), head = vadd(vadd(neck, up, 0.12), fwd, 0.05);
+    // 持拍手：握在拍柄上，拍面中心在 Pv；手臂兩節反推出手肘
+    const hand0 = vadd(Pv, vnorm(vsub(shR, Pv)), 0.13);
+    const armR = ik(shR, hand0, 0.29, 0.27, fh ? v3(0.55, -0.75, 0.35) : v3(0.75, -0.15, -0.6));
+    const handR = armR.T, blade = vadd(handR, vnorm(vsub(Pv, handR)), 0.13);
+    // 另一隻手：平衡用，放在身體左前方；自己發球時拿著球
+    let freeT;
+    const serving = game.server === (s > 0 ? 'p' : 'r') && (game.phase === 'serveWait' || game.phase === 'toss');
+    if (serving) { const B = loc(game.ball.x, game.ball.y, game.ball.z); freeT = v3(B.x, Math.min(B.y, shL.y + 0.25), B.z); }
+    else freeT = vadd(vadd(vadd(shL, fwd, (fh ? 0.26 : 0.2) - 0.12 * fol), up, fh ? -0.34 : -0.4), right, fh ? 0.02 - 0.1 * fol : -0.1); // 收拍時往後帶，幫忙轉身
+    const armL = ik(shL, freeT, 0.29, 0.27, v3(-0.7, -0.6, 0.3));
+    // 腳：正手時右腳在後面一點；身體移太遠，腳才踩一步過去（不會在地上滑）
+    const homeL = toW(v3(-0.36, FLOOR, fh ? -0.06 : 0)), homeR = toW(v3(0.36, FLOOR, fh ? 0.14 : 0.02));
+    let F = feetOf.get(p);
+    if (!F) { F = { L: { x: homeL.x, z: homeL.z, fx: homeL.x, fz: homeL.z, t0: -1 }, R: { x: homeR.x, z: homeR.z, fx: homeR.x, fz: homeR.z, t0: -1 } }; feetOf.set(p, F); }
+    // 跑得越快步子越快，而且踩到身體「等一下」會到的地方（移動速度 × 0.12 秒），兩腳輪流；離太遠時兩腳可以同時動
+    const spd = Math.hypot(b.vx, b.vz), STEP = clamp(0.14 - spd * 0.02, 0.085, 0.14);
+    for (const [k, home, other] of [['L', homeL, 'R'], ['R', homeR, 'L']]) {
+      const f = F[k], busy = F[other].t0 >= 0 && now - F[other].t0 < F[other].dur * 1000;
+      if (f.t0 >= 0 && now - f.t0 >= f.dur * 1000) { f.t0 = -1; f.x = f.tx; f.z = f.tz; }
+      const tx = home.x + b.vx * 0.12, tz = home.z + b.vz * 0.12, gap = Math.hypot(tx - f.x, tz - f.z);
+      if (f.t0 < 0 && (gap > 0.15 && !busy || gap > 0.5)) { f.fx = f.x; f.fz = f.z; f.tx = tx; f.tz = tz; f.t0 = now; f.dur = STEP; }
+    }
+    const footAt = (f) => {
+      if (f.t0 < 0) return v3(f.x, FLOOR, f.z);
+      const t = clamp((now - f.t0) / (f.dur * 1000), 0, 1), e = t * t * (3 - 2 * t);
+      return v3(f.fx + (f.tx - f.fx) * e, FLOOR + (reduced ? 0 : 0.07 * Math.sin(Math.PI * t)), f.fz + (f.tz - f.fz) * e);
+    };
+    const fL = footAt(F.L), fR = footAt(F.R);
+    const hipLw = toW(vadd(hip, rightH, -0.1)), hipRw = toW(vadd(hip, rightH, 0.1));
+    const ankL = v3(fL.x, fL.y + 0.07, fL.z), ankR = v3(fR.x, fR.y + 0.07, fR.z);
+    const kneePole = (sideK) => v3(s * 0.6 * sideK, 0.1, -s); // 膝蓋往前、往外開
+    const legL = ik(hipLw, ankL, 0.44, 0.43, kneePole(-1)), legR = ik(hipRw, ankR, 0.44, 0.43, kneePole(1));
+    return {
+      s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
+      elR: toW(armR.J), handR: toW(handR), elL: toW(armL.J), handL: toW(armL.T), blade: toW(blade),
+      kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T, fwd: v3(s * fwd.x, 0, s * fwd.z),
+    };
+  }
+  // 粗線段（四肢）：寬度是公尺，照遠近換成像素
+  // col 是三階材質時做出圓柱的立體感：朝上的那一側有邊光，另一側暗下去
+  function limb(a, b, w, col) {
+    const A = proj(a.x, a.y, a.z), B = proj(b.x, b.y, b.z), lw = Math.max(1.5, w * (A.s + B.s) / 2);
+    if (Array.isArray(col)) {
+      let nx = -(B.y - A.y), ny = B.x - A.x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      if (ny > 0) { nx = -nx; ny = -ny; } // n 指向畫面上方（亮的那一側）
+      const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, h = lw / 2;
+      const g = ctx.createLinearGradient(mx + nx * h, my + ny * h, mx - nx * h, my - ny * h);
+      g.addColorStop(0, col[0]); g.addColorStop(0.28, col[1]); g.addColorStop(1, col[2]);
+      ctx.strokeStyle = g;
+    } else ctx.strokeStyle = col;
+    ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+  }
+  // 圓（頭、手、關節）：三階材質時亮點在左上
+  function dotAt(a, r, col) {
+    const A = proj(a.x, a.y, a.z), R = Math.max(1, r * A.s);
+    if (Array.isArray(col)) {
+      const g = ctx.createRadialGradient(A.x - R * 0.3, A.y - R * 0.45, R * 0.1, A.x, A.y, R);
+      g.addColorStop(0, col[0]); g.addColorStop(0.45, col[1]); g.addColorStop(1, col[2]);
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(A.x, A.y, R, 0, Math.PI * 2); ctx.fill();
+  }
+  function poly(pts, col) {
+    ctx.beginPath();
+    pts.forEach((q, i) => { const A = proj(q.x, q.y, q.z); if (i) ctx.lineTo(A.x, A.y); else ctx.moveTo(A.x, A.y); });
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  }
+  const camDist = (q) => Math.hypot(q.x - cam.x, q.y - cam.y, q.z - cam.z);
+  // pal：衣服顏色（玩家 1 橘色 PL、玩家 2 青綠色 PL2）；top：兩人共用一台的俯視畫面，球拍另外用 drawPaddleTop 畫（比較大、看得清楚）
+  function drawPlayer(p, now, pal, top) {
+    pal = pal || PL;
+    const K = playerPose(p, now);
+    // 俯視鏡頭很近（桌面上方 4.2 公尺），頭比腳近鏡頭很多，透視會把頭往畫面外甩、看起來像倒過來。
+    // 所以俯視時把人的高度往拍子的高度壓扁，看起來就像從正上方看下去，手還是握得到拍子
+    const fy = (y) => (top ? 0.15 + (y - 0.15) * 0.35 : y);
+    if (top) for (const k of Object.keys(K)) if (K[k] && typeof K[k] === 'object' && k !== 'fwd') K[k] = v3(K[k].x, fy(K[k].y), K[k].z);
+    // 腳下的影子：中間濃、外面淡（環境遮蔽）
+    {
+      const C = proj(K.hip.x, fy(FLOOR), K.hip.z + 0.05), ex = Math.abs(proj(K.hip.x + 0.45, fy(FLOOR), K.hip.z + 0.05).x - C.x), ey = Math.abs(proj(K.hip.x, fy(FLOOR), K.hip.z + 0.5).y - C.y);
+      const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      sg.addColorStop(0, 'rgba(0,0,0,0.38)'); sg.addColorStop(0.5, 'rgba(0,0,0,0.16)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save(); ctx.translate(C.x, C.y); ctx.scale(Math.max(1, ex), Math.max(1, ey)); ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    const parts = [];
+    const add = (at, d) => parts.push({ d: camDist(at), f: d });
+    for (const [hp, kn, an, side] of [[K.hipL, K.kneeL, K.ankL, -1], [K.hipR, K.kneeR, K.ankR, 1]]) {
+      add(kn, () => {
+        const mid = vlerp(hp, kn, 0.55);
+        limb(kn, an, 0.11, pal.skin); limb(mid, kn, 0.13, pal.skin);
+        limb(vlerp(an, kn, 0.18), an, 0.11, pal.sock); // 襪子
+        const toe = vadd(an, K.fwd, 0.12), heel = vadd(an, K.fwd, -0.04);
+        limb(v3(heel.x, fy(FLOOR + 0.03), heel.z), v3(toe.x, fy(FLOOR + 0.03), toe.z), 0.095, pal.shoe);
+        limb(hp, mid, 0.155, pal.shorts); // 褲管
+      });
+    }
+    add(K.neck, () => {
+      // 上衣：肩膀到腰的四邊形，背光那一側暗一點
+      const wL = vadd(K.hipL, vsub(K.hipL, K.hip), 0.5), wR = vadd(K.hipR, vsub(K.hipR, K.hip), 0.5);
+      poly([vadd(K.hipL, v3(0, -0.1, 0)), vadd(K.hipR, v3(0, -0.1, 0)), wR, wL], pal.shorts[1]);
+      // 上衣：肩膀那一緣被燈照亮，往腰慢慢變暗；離鏡頭近的那一側（背後）再暗一點
+      const S0 = proj(K.neck.x, K.neck.y, K.neck.z), S1 = proj(K.hip.x, K.hip.y, K.hip.z);
+      const tg = ctx.createLinearGradient(S0.x, S0.y, S1.x, S1.y);
+      tg.addColorStop(0, pal.shirt[0]); tg.addColorStop(0.25, pal.shirt[1]); tg.addColorStop(1, pal.shirt[2]);
+      poly([K.shL, K.shR, wR, wL], tg);
+      poly([K.shL, vlerp(K.shL, K.shR, 0.25), vlerp(wL, wR, 0.28), wL], 'rgba(40,20,0,0.22)');
+      limb(K.shL, K.shR, 0.11, pal.shirt); // 肩線：圓的上緣被燈照亮
+      limb(K.neck, vlerp(K.neck, K.head, 0.4), 0.075, pal.skin);
+      // 頭：從背後看大多是頭髮，看得到一點耳朵；頭頂有燈的高光
+      dotAt(K.head, 0.108, pal.skin);
+      const hb = vadd(vadd(K.head, K.fwd, -0.02), v3(0, 0.012, 0));
+      dotAt(hb, 0.104, pal.hair);
+    });
+    for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
+      // 反手時拍子在身體正前方，從背後看會被身體擋住；玩家一定要看得到自己的拍子，所以持拍手改畫在最上面
+      parts.push({ d: main && !K.fh ? -1 : camDist(el), f: () => {
+        limb(sh, vlerp(sh, el, 0.45), 0.1, pal.shirt); // 袖子
+        limb(vlerp(sh, el, 0.4), el, 0.078, pal.skin);
+        limb(el, hd, 0.066, pal.skin);
+        dotAt(hd, 0.04, pal.skin);
+        if (main && !top) drawBlade(K, hd);
+      } });
+    }
+    parts.sort((a, b) => b.d - a.d);
+    for (const it of parts) it.f();
+  }
+  // 球拍：拍柄從手伸到拍面；從背後看，正手看到的是反手那面（黑），反手看到正手那面（紅）
+  function drawBlade(K, hd) {
+    const A = proj(hd.x, hd.y, hd.z), B = proj(K.blade.x, K.blade.y, K.blade.z);
+    const neck = vlerp(hd, K.blade, 0.42), N = proj(neck.x, neck.y, neck.z);
+    ctx.strokeStyle = PL.wood; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, 0.03 * A.s);
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(N.x, N.y); ctx.stroke();
+    const ang = Math.atan2(B.y - A.y, B.x - A.x), r = 0.08 * B.s;
+    ctx.save(); ctx.translate(B.x, B.y); ctx.rotate(ang);
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = K.fh ? PL.black : PL.red; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, 0.012 * B.s); ctx.strokeStyle = K.fh ? PL.red : '#5c2a17'; ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------- the opponent: full body ----------------
+  // R-11（或連線時的對手）跟玩家用同一套骨架和動作（playerPose），只是站在遠端、面向鏡頭：
+  // 腿、手臂、球拍用 3D 骨架畫；褲裙、頭髮、上衣、臉沿用 skins.js 的立繪（全身模式 drawPart），所以 8 個造型的樣子不變。
+  const oppRig = { x: 0, y: 0.2, z: -PAD.restZ, swing: 0, body: null };
+  function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function tint(h, k) { // k > 0 變亮、k < 0 變暗
+    if (typeof h !== 'string' || h[0] !== '#' || h.length !== 7) return h;
+    const c = hexRgb(h).map((v) => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  const tones = (h) => [tint(h, 0.25), h, tint(h, -0.4)];
+  function updateOpponent(dt) {
+    const r = game.robot;
+    oppRig.x = r.x; oppRig.y = r.y; oppRig.z = r.z; oppRig.swing = r.swing;
+    if (!oppRig.body) { oppRig.body = { x: r.x, z: r.z - E.BODY.back, vx: 0, vz: 0, hand: 'fh', s: -1 }; }
+    E.updateBody(oppRig, dt);
+  }
+  function drawOpponent(now) {
+    const skin = oppSkin(), r = game.robot, K = playerPose(oppRig, now);
+    const S = skin.pal ? skin.pal.skin : { base: '#f4e4da', base2: '#e8cbbb' }, L = skin.pal ? skin.pal.legs : { sock: '#ffffff', shoe: '#cccccc', main: '#444444' };
+    const skinT = [S.base, S.base2, tint(S.base2, -0.3)], armT = tones(skin.arm.color), handT = tones(skin.arm.hand || S.base2);
+    const sockT = tones(L.sock || '#ffffff'), shoeT = tones(L.shoe || '#ffffff');
+    // 影子
+    {
+      const C = proj(K.hip.x, FLOOR, K.hip.z), ex = Math.abs(proj(K.hip.x + 0.45, FLOOR, K.hip.z).x - C.x), ey = Math.abs(proj(K.hip.x, FLOOR, K.hip.z + 0.5).y - C.y);
+      const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      sg.addColorStop(0, 'rgba(0,0,0,0.38)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save(); ctx.translate(C.x, C.y); ctx.scale(Math.max(1, ex), Math.max(1, ey)); ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    // 立繪的座標：原點在骨盆上方的桌面高度，往上 40 公分是肩膀。用一個斜切把立繪的肩膀對到骨架的肩膀（轉身、前傾、蹲低都跟著動）
+    const O = proj(K.hip.x, K.hip.y + 0.05, K.hip.z), U = proj(K.hip.x, K.hip.y + 1.05, K.hip.z);
     const sx = O.s / 100, sy = (O.y - U.y) / 100;
-    const bob = reduced ? 0 : Math.sin(now / 430) * 0.8;
-    const side = r.x >= A.x ? 1 : -1;
-    const serving = game.server === 'r' && (game.phase === 'serveWait' || game.phase === 'toss');
-    let freeHand = null;
-    if (serving) { const Hb = proj(game.ball.x, Math.min(game.ball.y, 0.3) - 0.02, game.ball.z); freeHand = [(Hb.x - O.x) / sx, (Hb.y - O.y) / sy + bob]; }
+    const scW = vlerp(K.shL, K.shR, 0.5), SC = proj(scW.x, scW.y, scW.z);
+    const twist = Math.max(0.72, Math.abs(K.shR.x - K.shL.x) / 0.38);
+    const kx = (SC.x - O.x) / -40, ky = (SC.y - O.y) / -40;
     const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
     const st = {
-      t: now, bob, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
-      look: clamp((game.ball.x - A.x) * 5, -3.5, 3.5), serving, freeSide: -side, freeHand, reduced, k: sx * dpr,
+      t: now, bob: 0, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
+      look: clamp((game.ball.x - K.hip.x) * -5, -3.5, 3.5), serving: false, freeSide: 1, freeHand: null, reduced, k: sx * dpr,
     };
-    ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx, sy);
-    SK.draw(ctx, skin, st);
-    ctx.restore();
-  }
-
-  function drawPaddle(px, py, pz, swing, mine, side) {
-    const P = proj(px, py, pz), rad = 0.08 * P.s;
-    const hx = side * 0.05, hy = -0.11;
-    const Hn = proj(px + hx, py + hy, pz);
-    ctx.save();
-    ctx.globalAlpha = mine ? 0.86 : 1;
-    ctx.strokeStyle = '#c99357'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, 0.028 * P.s);
-    ctx.beginPath(); ctx.moveTo(P.x + (Hn.x - P.x) * 0.45, P.y + (Hn.y - P.y) * 0.45); ctx.lineTo(Hn.x, Hn.y); ctx.stroke();
-    ctx.translate(P.x, P.y);
-    ctx.rotate(side * 0.5 * swing);
-    ctx.scale(1 - 0.4 * swing, 1);
-    ctx.beginPath(); ctx.ellipse(0, 0, rad, rad * 0.92, 0, 0, Math.PI * 2);
-    ctx.fillStyle = mine ? '#d7263d' : '#17171c'; ctx.fill();
-    ctx.lineWidth = Math.max(1.5, 0.012 * P.s); ctx.strokeStyle = mine ? '#5c2a17' : '#c1121f'; ctx.stroke();
-    if (mine) { ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.ellipse(-rad * 0.3, -rad * 0.35, rad * 0.45, rad * 0.25, -0.5, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill(); }
-    ctx.restore();
-  }
-
-  function drawRobotArm() {
-    const r = game.robot, A = robotAnchor(), side = r.x >= A.x ? 1 : -1, arm = oppSkin().arm;
-    const shx = (arm.shoulderX || 27) / 100, w = (arm.width || 6.5) / 100;
-    const sh = proj(A.x + side * shx, 0.36, A.z);
-    const hand = { x: r.x - side * 0.05, y: r.y - 0.11, z: r.z };
-    const elbow = { x: (A.x + side * shx + hand.x) / 2 + side * 0.1, y: (0.36 + hand.y) / 2 - 0.06, z: (A.z + hand.z) / 2 };
-    const E1 = proj(elbow.x, elbow.y, elbow.z), Hn = proj(hand.x, hand.y, hand.z);
-    ctx.strokeStyle = arm.color; ctx.lineCap = 'round';
-    ctx.lineWidth = w * sh.s; ctx.beginPath(); ctx.moveTo(sh.x, sh.y); ctx.lineTo(E1.x, E1.y); ctx.stroke();
-    ctx.lineWidth = w * 0.85 * E1.s; ctx.beginPath(); ctx.moveTo(E1.x, E1.y); ctx.lineTo(Hn.x, Hn.y); ctx.stroke();
-    ctx.fillStyle = arm.joint; ctx.beginPath(); ctx.arc(E1.x, E1.y, w * 0.54 * E1.s, 0, Math.PI * 2); ctx.fill();
-    if (arm.hand) { ctx.fillStyle = arm.hand; ctx.beginPath(); ctx.arc(Hn.x, Hn.y, ((arm.handR || 3.2) / 100) * Hn.s, 0, Math.PI * 2); ctx.fill(); }
-    drawPaddle(r.x, r.y, r.z, r.swing, false, -side);
+    const parts = [];
+    const add = (at, f) => parts.push({ d: camDist(at), f });
+    for (const [hp, kn, an] of [[K.hipL, K.kneeL, K.ankL], [K.hipR, K.kneeR, K.ankR]]) {
+      add(kn, () => {
+        limb(hp, kn, 0.12, skinT); limb(kn, an, 0.1, skinT);
+        limb(vlerp(an, kn, 0.2), an, 0.105, sockT);
+        const toe = vadd(an, K.fwd, 0.12), heel = vadd(an, K.fwd, -0.04);
+        limb(v3(heel.x, FLOOR + 0.03, heel.z), v3(toe.x, FLOOR + 0.03, toe.z), 0.1, shoeT);
+      });
+    }
+    // 上半身（立繪）：先畫褲裙，再畫頭髮、上衣、臉
+    add(K.neck, () => {
+      ctx.save(); ctx.translate(O.x, O.y); ctx.scale(sx * twist, sy); SK.drawPart(ctx, skin, st, 'bottoms'); ctx.restore();
+      ctx.save(); ctx.translate(O.x, O.y); ctx.transform(sx * twist, 0, kx, ky, 0, 0); SK.drawPart(ctx, skin, st, 'upper'); ctx.restore();
+    });
+    for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
+      add(el, () => {
+        limb(sh, el, 0.075, armT); limb(el, hd, 0.065, armT);
+        dotAt(hd, 0.038, handT);
+        if (main) drawBlade(K, hd);
+      });
+    }
+    parts.sort((a, b) => b.d - a.d);
+    for (const it of parts) it.f();
   }
 
   // ---------------- ball, shadow, hints, effects ----------------
@@ -746,7 +1152,7 @@ button { font: inherit; color: inherit; }
     const dts = Math.min(0.05, Math.max(0, (now - spinLast) / 1000)); spinLast = now;
     const away = b.vz < 0 ? 1 : -1; // 球往遠處飛時，上旋讓朝鏡頭那面往上轉
     ctx.save();
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = isLocalPvp() ? 1.4 : 2; // 外圈：從身後看時粗一點
     if (sp.mix) { // 側上旋／側下旋：外圈一半是上旋或下旋的顏色，一半是側旋的紫色
       ctx.strokeStyle = `rgb(${sp.mix})`; ctx.beginPath(); ctx.arc(P.x, P.y, rad + 0.9, Math.PI / 2, (3 * Math.PI) / 2); ctx.stroke();
       ctx.strokeStyle = `rgb(${SPIN_COL.side})`; ctx.beginPath(); ctx.arc(P.x, P.y, rad + 0.9, -Math.PI / 2, Math.PI / 2); ctx.stroke();
@@ -774,16 +1180,18 @@ button { font: inherit; color: inherit; }
     ctx.restore();
   }
   function drawBall(now) {
-    const b = game.ball, sp = ballSpin(b);
+    const b = game.ball, sp = ballSpin(b), pvp = isLocalPvp();
+    // 從身後看的鏡頭離球桌比較遠，球、旋轉花紋和軌跡都放大一點，旋轉的顏色（上旋紅、下旋青、側旋紫）才看得清楚
+    const big = pvp ? 1 : 1.3;
     if (trail.length > 1) {
       for (let k = 1; k < trail.length; k++) {
         const p0 = proj(trail[k - 1][0], trail[k - 1][1], trail[k - 1][2]), p1 = proj(trail[k][0], trail[k][1], trail[k][2]);
-        ctx.strokeStyle = sp ? `rgba(${sp.col},${(0.12 + 0.5 * (k / trail.length)).toFixed(3)})` : `rgba(255,250,235,${(0.05 + 0.3 * (k / trail.length)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, 0.04 * p1.s * (k / trail.length)); ctx.lineCap = 'round';
+        ctx.strokeStyle = sp ? `rgba(${sp.col},${Math.min(1, (0.12 + 0.5 * (k / trail.length)) * (pvp ? 1 : 1.35)).toFixed(3)})` : `rgba(255,250,235,${(0.05 + 0.3 * (k / trail.length)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, 0.04 * big * p1.s * (k / trail.length)); ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
       }
     }
-    const pvp = isLocalPvp(), P = proj(b.x, b.y, b.z), rad = Math.max(2.6, 0.03 * P.s) * (pvp ? 1.15 + 0.9 * Math.max(0, b.y) : 1);
+    const P = proj(b.x, b.y, b.z), rad = Math.max(2.6 * big, 0.03 * big * P.s) * (pvp ? 1.15 + 0.9 * Math.max(0, b.y) : 1);
     const toP2 = pvp && game.hitter === 'p' && b.z < 0; // two-player: player 2 gets the smash ring too
     const chance = game.phase === 'rally' && (game.hitter === 'r' && b.z > 0 || toP2) && game.recvBounced && b.y > 0.27;
     if (chance) {
@@ -796,6 +1204,11 @@ button { font: inherit; color: inherit; }
     if (toHuman && E.timingOf(game, b).grade === 'perfect') {
       ctx.strokeStyle = toP2 ? 'rgba(190,255,246,0.95)' : 'rgba(255,236,170,0.95)'; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.arc(P.x, P.y, rad * 1.45, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (!pvp) { // 電影感：球在燈下有一圈柔光，看得比較清楚；有旋轉時柔光也是旋轉的顏色
+      const gc = sp ? sp.col : '255,240,210', hg = ctx.createRadialGradient(P.x, P.y, rad * 0.6, P.x, P.y, rad * 3.2);
+      hg.addColorStop(0, `rgba(${gc},${sp ? 0.5 : 0.35})`); hg.addColorStop(1, `rgba(${gc},0)`);
+      ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(P.x, P.y, rad * 3.2, 0, Math.PI * 2); ctx.fill();
     }
     const g = ctx.createRadialGradient(P.x - rad * 0.35, P.y - rad * 0.4, rad * 0.1, P.x, P.y, rad);
     g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#ddd5c6');
@@ -850,7 +1263,7 @@ button { font: inherit; color: inherit; }
     // easy / normal: the sweet spot, a crosshair in the air where the ball is about to reach the top of its bounce.
     // Meeting the ball there is perfect timing. Hidden once the ball has gone past it or clipped the net.
     const sw = g.sweet;
-    if (g.diff.sweet && sw && (g.hitter === 'r' || isLocalPvp()) && !g.netTouched && (g.phase === 'rally' || g.phase === 'serve') && (g.ball.z - sw.z) * Math.sign(sw.z) < 0.1) {
+    if (g.diff.sweet && sw && (g.hitter === 'r' || isLocalPvp()) && Math.abs((g.hitter === 'r' ? g.pad : g.pad2).z) < HZ + E.FAR.far && !g.netTouched && (g.phase === 'rally' || g.phase === 'serve') && (g.ball.z - sw.z) * Math.sign(sw.z) < 0.1) {
       const P = proj(sw.x, sw.y, sw.z), rad = Math.max(6, 0.055 * P.s) * (reduced ? 1 : 1 + 0.08 * Math.sin(now / 120));
       const c = isLocalPvp() && g.hitter === 'p' ? '62,230,207' : '255,214,102';
       ctx.strokeStyle = `rgba(${c},0.9)`; ctx.lineWidth = 1.6;
@@ -885,29 +1298,38 @@ button { font: inherit; color: inherit; }
   }
 
   function render(now, dt) {
+    if (builtTop !== isLocalPvp()) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (shake > 0 && !reduced) { ctx.translate((Math.random() - 0.5) * 6 * shake, (Math.random() - 0.5) * 6 * shake); shake = Math.max(0, shake - dt * 4); }
     netFlash = Math.max(0, netFlash - dt * 2.5);
+    const cgi = !isLocalPvp();
+    if (cgi) ctx.drawImage(layers.back, 0, 0, W, H);
     ctx.drawImage(layers.bg, 0, 0, W, H);
-    if (!isLocalPvp()) drawRobotBody(now);
+    if (!isLocalPvp()) { updateOpponent(dt); drawOpponent(now); } // 對手在球桌後面：先畫，桌子會擋住腿
     ctx.drawImage(layers.table, 0, 0, W, H);
     drawGuides(now);
     drawShadow();
-    // two-player (seen from above): no robot; whatever is higher is drawn on top
+    // two-player (seen from above): no robot; whatever is higher is drawn on top.
+    // 兩個人站在球桌兩端，手臂伸到桌面上方，先畫人，再畫球拍（俯視的大球拍比較好認）和球
     const items = isLocalPvp() ? [
+      { z: -0.5, d: () => drawPlayer(game.pad, now, PL, true) },
+      { z: -0.5, d: () => drawPlayer(game.pad2, now, PL2, true) },
       { z: NET_H * 0.5, d: drawNetLayer },
       { z: game.pad.y, d: () => drawPaddleTop(game.pad, 'p') },
       { z: game.pad2.y, d: () => drawPaddleTop(game.pad2, 'r') },
       { z: game.ball.y, d: drawBall },
     ] : [
-      { z: game.robot.z, d: drawRobotArm },
-      { z: game.ball.z + 0.001, d: drawBall },
+      { z: game.ball.z > 0 ? 99 : game.ball.z + 0.001, d: drawBall }, // past the net the ball is drawn over the player so it never disappears
       { z: 0, d: drawNetLayer },
-      { z: game.pad.z, d: () => drawPaddle(game.pad.x, game.pad.y, game.pad.z, game.pad.swing, true, 1) },
+      { z: game.pad.body.z, d: () => drawPlayer(game.pad, now) },
     ];
     items.sort((a, b) => a.z - b.z);
     for (const it of items) it.d(now);
     drawFx(dt);
+    if (cgi) {
+      ctx.globalCompositeOperation = 'screen'; ctx.drawImage(layers.beams, 0, 0, W, H); ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(layers.post, 0, 0, W, H);
+    }
   }
 
   // ---------------- sound ----------------
@@ -1070,11 +1492,17 @@ button { font: inherit; color: inherit; }
       el.setAttribute('aria-label', `${nameOf(s)} 贏 ${m.games[s]} 局`);
     }
   }
-  // 球種名稱：帶明顯側旋的拉球叫側拐、削球叫側削、平擊叫側旋
+  // 球種名稱：帶明顯側旋的拉球叫側拐、削球叫側削、平擊叫側旋。
+  // 人打的球知道是正手還是反手（e.hand），名稱照真的桌球叫法：正手拉、反手拉、正手攻、反手撥…
   const SHOT = { drive: '平擊', loop: '拉球', chop: '削球', drop: '放短', smash: '扣殺', block: '擋球' };
+  const HAND_SHOT = {
+    fh: { drive: '正手攻', loop: '正手拉', chop: '正手削', drop: '正手擺短', smash: '正手扣殺', block: '正手擋' },
+    bh: { drive: '反手撥', loop: '反手拉', chop: '反手削', drop: '反手擺短', smash: '反手彈擊', block: '反手擋' },
+  };
   function shotName(e) {
     const side = Math.abs(e.spinSide || 0) >= 0.3;
-    if (side && e.type === 'loop') return '側拐';
+    if (side && e.type === 'loop') return e.hand === 'bh' ? '反手側拐' : '側拐';
+    if (!side && HAND_SHOT[e.hand] && HAND_SHOT[e.hand][e.type]) return HAND_SHOT[e.hand][e.type];
     if (side && e.type === 'chop') return '側削';
     if (side && e.type === 'drive') return '側旋';
     return SHOT[e.type] || '';
@@ -1254,7 +1682,7 @@ button { font: inherit; color: inherit; }
         case 'let': banner('擦網重發', '發球擦網後落在對面，這球重發', '', 1300); break;
         case 'serveReady': onServeReady(e); break;
         case 'gameEnd': onGameEnd(e); break;
-        case 'gameover': onGameOver(e); saveGameRecord(); break;
+        case 'gameover': onGameOver(e); saveGameRecord(); if (demo) setTimeout(start, 4000); break;
       }
     }
     game.events.length = 0;
@@ -1269,9 +1697,15 @@ button { font: inherit; color: inherit; }
     Sound.init();
     if (net.role === 'join') netSend({ t: 'serve' }); else E.serve(game, who); // online: the host's engine serves for us
   }
+  // 滑鼠指到哪、拍子就到哪。用鏡頭還沒往後退時的位置換算，不然退台時鏡頭往後、同一點會對到更遠，人會一直退；
+  // 球桌後面那段放大一點，滑鼠也退得到最遠（PAD.zMax）
   function mouseTo(e) {
-    const r = cv.getBoundingClientRect(), p = unproject(e.clientX - r.left, e.clientY - r.top, 0.15);
-    if (p) { input.tx = p.x; input.tz = p.z; clampInput(); }
+    const r = cv.getBoundingClientRect();
+    const top = isLocalPvp(); // 兩人共用一台時是俯視鏡頭，不會跟著退
+    if (!top) { cam.z = camBase.z; cam.y = camBase.y; }
+    const p = unproject(e.clientX - r.left, e.clientY - r.top, 0.15);
+    if (!top) placeCamera();
+    if (p) { input.tx = p.x; input.tz = p.z > 2.2 ? 2.2 + (p.z - 2.2) * 1.6 : p.z; clampInput(); }
   }
   // two-player: each pointer belongs to the half of the screen it went down in, tracked by pointerId,
   // so both players can drag at the same time; a tap in your half serves
@@ -1329,7 +1763,7 @@ button { font: inherit; color: inherit; }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
     input.tx += (dx * (PAD.xMax - PAD.xMin)) / (W * 0.72);
-    input.tz += (dy * (PAD.zMax - PAD.zMin)) / (H * 0.42);
+    input.tz += (dy * 1.5) / (H * 0.42); // 跟可以退多遠無關，手感固定
     clampInput();
   });
   function endDrag(e) {
@@ -1390,7 +1824,7 @@ button { font: inherit; color: inherit; }
     for (const b of $('modes').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.mode === modeKey ? 'true' : 'false');
     gameEl.classList.toggle('pvp', modeKey === 'pvp');
     gameEl.classList.toggle('online', modeKey === 'online');
-    try { localStorage.setItem('r11-mode', modeKey); } catch (e) { /* ignore */ }
+    if (!demo) try { localStorage.setItem('r11-mode', modeKey); } catch (e) { /* ignore */ }
     if (!running && game.mode !== menuMode()) { game = E.createGame(diffKey, { mode: menuMode() }); game.events.length = 0; resetHud(); resize(); }
   }
   function setSound(on) {
@@ -1708,7 +2142,7 @@ button { font: inherit; color: inherit; }
   }
   // joiner, every frame: our paddle answers the finger at once; the ball keeps flying until the next snapshot
   function joinerStep(dt) {
-    E.movePad(game.pad, dt, PAD.zMin, PAD.zMax);
+    E.movePad(game.pad, dt, PAD.zMin, game.phase === 'serveWait' && game.server === 'p' ? PAD.serveZ : PAD.zMax); E.updateBody(game.pad, dt);
     if (net.fresh) net.fresh = false; else ON.extrapolate(E, game, dt);
     const r = game.robot;
     if (r.moodT > 0) { r.moodT -= dt; if (r.moodT <= 0) r.mood = 'idle'; }
@@ -1775,6 +2209,7 @@ button { font: inherit; color: inherit; }
     if (running && !paused) {
       applyKeys(dt);
       game.pad.tx = input.tx; game.pad.tz = input.tz;
+      if (demoBot) demoBot.step(game, dt);
       if (net.role === 'join') joinerStep(dt); // online, joined: the host runs the game, we only draw it
       else {
         if (net.role === 'host') { game.pad2.tx = net.remote.tx; game.pad2.tz = net.remote.tz; }
@@ -1789,8 +2224,10 @@ button { font: inherit; color: inherit; }
     } else if (!running) {
       game.robot.x = Math.sin(now / 1600) * 0.25; game.robot.y = 0.22 + Math.sin(now / 700) * 0.03;
       game.pad.x += (input.tx - game.pad.x) * 0.2; game.pad.z += (input.tz - game.pad.z) * 0.2;
+      E.updateBody(game.pad, dt);
     }
     if (net.role === 'host') hostSend();
+    followCamera(dt);
     render(now, dt);
     drawThumbs(now);
     updateTip();
@@ -1817,7 +2254,7 @@ button { font: inherit; color: inherit; }
 
   // 每局打完記一筆，結算畫面顯示有沒有破紀錄
   function saveGameRecord() {
-    if (isPvp()) { $('endRec').hidden = true; return; } // 雙人對戰不是跟 R-11 打，不記進成績
+    if (isPvp() || demo) { $('endRec').hidden = true; return; } // 雙人對戰不是跟 R-11 打、觀戰模式是電腦在打，都不記進成績
     if (!recStore || game.recorded) return;
     game.recorded = true;
     const res = recStore.record({
@@ -1972,6 +2409,12 @@ button { font: inherit; color: inherit; }
       running = true; pointsPlayed = 5; $('menu').hidden = true; resetHud(); pause();
     } else resetHud();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { buildArena(); resetHud(); });
+    if (demo) {
+      const tag = document.createElement('div');
+      tag.className = 'demo-tag'; tag.textContent = '觀戰模式：電腦對打';
+      gameEl.appendChild(tag); gameEl.classList.add('demo');
+      start();
+    }
     requestAnimationFrame(frame);
   }
   boot({});

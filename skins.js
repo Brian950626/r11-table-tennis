@@ -342,6 +342,11 @@
       shoe(); fill(c, vg(c, 66, 76, L.shoe, L.shoeDark || L.shoe)); shoe(); line(c, '#3a3550', 0.4);
       c.beginPath(); c.moveTo(x - 3.6, 74); c.lineTo(x + 3.6, 74); line(c, '#ffffff', 1);
     }
+    drawBottoms(c, P);
+  }
+  // 短褲或裙子（全身模式只畫這個，腿和鞋子由遊戲用 3D 骨架畫）
+  function drawBottoms(c, P) {
+    const L = P.legs;
     const p = L.type === 'skirt'
       ? () => poly(c, [[-14.6, -2], [14.6, -2], [18.6, 16.5], [-18.6, 16.5]])
       : () => poly(c, [[-14.6, -2], [14.6, -2], [16.2, 15], [1.8, 15], [0, 10], [-1.8, 15], [-16.2, 15]]);
@@ -354,7 +359,10 @@
   function person(P) {
     return {
       id: P.id, name: P.name, title: P.title, desc: P.desc, style: P.style, arm: P.arm,
+      // 全身模式用的顏色：皮膚、褲裙、襪子、鞋子
+      pal: { skin: P.skin, legs: P.legs },
       legs(c, st) { drawLegs(c, st, P); },
+      bottoms(c) { drawBottoms(c, P); },
       back(c, st) { if (P.back) P.back(c, st, P); },
       torso(c, st) { neck(c, P.skin); P.outfit(c, st, P); },
       head(c, st) { drawHead(c, st, P); },
@@ -792,6 +800,20 @@
   const LIST = [classic, sakura, blaze, neko, kage, shizuka, kaze, nemu];
   const byId = {};
   for (const s of LIST) byId[s.id] = s;
-  const API = { list: LIST, byId, draw };
+  // 全身模式（遊戲裡的對手）：腿和手臂由遊戲用 3D 骨架畫，這裡只畫褲裙、後面的頭髮、上衣和頭。
+  // part：'bottoms' 只畫褲裙；'upper' 畫頭髮、上衣和頭
+  function drawPart(c, skin, st, part) {
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    if (part === 'bottoms') { if (skin.bottoms) skin.bottoms(c, st); }
+    else {
+      c.translate(0, -st.bob);
+      if (skin.back) skin.back(c, st);
+      skin.torso(c, st);
+      skin.head(c, st);
+    }
+    c.restore();
+  }
+
+  const API = { list: LIST, byId, draw, drawPart };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.R11Skins = API;
 })(this);

@@ -1,51 +1,21 @@
-// 自動對打測試：讓一個「測試機器人」代替玩家，每個造型的打法都在三種難度各打 20 局。
+// 自動對打測試：讓「測試機器人」（bot.js）代替玩家，每個造型的打法都在三種難度各打 20 局。
 // 檢查：每局都能正常打完、R-11 發球不會犯規、疊上打法個性後難度越高 R-11 拿的分仍然越多、打旋轉球也越多。
 // 執行：node selfplay.test.js
 const E = require('./engine.js');
 const SK = require('./skins.js');
+const BOT = require('./bot.js');
 
 function mulberry32(a) {
   return function () { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
-// 預測球彈過玩家這邊後，飛到 z = zp 時的左右位置
-function predictCross(g, zp) {
-  const s = Object.assign({}, g.ball), ev = [];
-  let bounced = false;
-  for (let t = 0; t < 3; t += 1 / 480) {
-    ev.length = 0; E.stepBall(s, 1 / 480, ev);
-    for (const e of ev) {
-      if (e.type === 'bounce' && e.side === 'p') { if (bounced) return null; bounced = true; }
-      if (e.type === 'floor' || e.type === 'far') return null;
-    }
-    if (bounced && s.z >= zp) return s.x;
-  }
-  return null;
 }
 
 function playGame(diff, seed, robotStyle) {
   const rnd = mulberry32(seed);
   const g = E.createGame(diff, { rng: mulberry32(seed + 1), style: robotStyle });
   const dt = 1 / 60, st = { robotServeFaults: 0, robotHits: 0, robotSpin: 0 };
-  let waitT = 0, plan = null, style = 'drive';
+  const bot = BOT.create({ rng: rnd });
   for (let frame = 0; frame < 60 * 60 * 40 && g.phase !== 'over'; frame++) {
-    const p = g.pad;
-    if (g.phase === 'serveWait' && g.server === 'p') {
-      p.tx = (rnd() - 0.5) * 1.2; p.tz = 1.4 + rnd() * 0.6;
-      waitT += dt; if (waitT > 0.5) { E.serve(g); waitT = 0; }
-    }
-    if ((g.phase === 'serve' || g.phase === 'rally') && g.hitter === 'r') {
-      if (!plan) {
-        let zp = 1.6, x = predictCross(g, zp);
-        for (const z of [1.3, 1.0]) { if (x !== null) break; zp = z; x = predictCross(g, z); }
-        const r = rnd();
-        style = r < 0.15 ? 'smash' : r < 0.22 ? 'drop' : 'drive';
-        plan = { x: x === null ? p.x : x + (rnd() - 0.5) * 0.18, z: zp };
-      }
-      p.tx = plan.x + (rnd() - 0.5) * 0.3;
-      const dz = plan.z - g.ball.z;
-      p.tz = style === 'smash' && dz < 0.35 && g.ball.z > 0 ? plan.z - 0.6 : style === 'drop' && dz < 0.35 && g.ball.z > 0 ? plan.z + 0.6 : plan.z;
-    } else plan = null;
+    bot.step(g, dt);
     E.update(g, dt);
     for (const e of g.events) if (e.kind === 'point' && e.reason === 'serveFault' && e.hitter === 'r') st.robotServeFaults++;
     for (const e of g.events) if (e.kind === 'hit' && e.who === 'r' && e.type !== 'serve') { st.robotHits++; if (Math.abs(e.spinTop || 0) + Math.abs(e.spinSide || 0) > 0.2) st.robotSpin++; }

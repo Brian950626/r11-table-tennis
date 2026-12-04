@@ -25,11 +25,25 @@
     smashTop: 1, // 扣殺帶的上旋
     loopBack: 0.12, // 擊球前從拍子拉到最後面的位置往前揮超過這個距離（公尺），就算引拍拉球
     edgeW: 0.045, // 擊球範圍外面再一圈（公尺）也算打到，但是打在拍子邊緣（擦邊）
+    bhTop: 0.85, bhTempo: 0.96, // 反手：動作小、出手快（飛行時間乘 bhTempo），拉球的上旋比正手弱（乘 bhTop）
   };
   const PAD_HIST = 0.4; // 記住拍子最近幾秒的路徑，用來判斷引拍
   const SUB = 1 / 500;
-  const PAD = { xMin: -1.05, xMax: 1.05, zMin: 0.9, zMax: 2.05, restZ: 1.62 };
-  const ROB = { zRest: -1.62, zDeep: -1.85, xMax: 1.0 };
+  // zMax：最遠可以退到端線後面約 2.5 公尺（中遠台）；serveZ：發球時拿球的位置最遠到這裡（再遠第一跳會落不到自己這邊）
+  const PAD = { xMin: -1.05, xMax: 1.05, zMin: 0.9, zMax: 3.9, restZ: 1.62, serveZ: 2.05 };
+  // zDeep：R-11 平常最遠退到這裡；zFar：被兇的拉球壓著打時，退台最遠退到這裡
+  const ROB = { zRest: -1.62, zDeep: -1.85, zFar: -3.3, xMax: 1.0 };
+  // 退台：離端線越遠，回球飛得越久、弧線越高（飛行時間乘 1 + tfPerM × 多出來的距離）。
+  //   near：在這個距離（公尺，從球桌中線算）以內算正常站位；far：比端線遠這麼多（公尺）就算退台，打法跟著變
+  //   lowY：退台時球可以掉到桌面下這麼低還打得到　dropAdd：玩家退台時 R-11 多放短的機率
+  //   pushTop／pushSpd：R-11 收到上旋比這個強、或球速比這個快（m/s）的拉球就退台
+  const FAR = { near: 1.6, tfPerM: 0.3, far: 0.75, lowY: -0.5, dropAdd: 0.18, pushTop: 0.6, pushSpd: 7.2 };
+  // 拿球拍的人（玩家，雙人模式也包括玩家 2）。都在自己的視角算：x 朝自己右手邊，z 朝自己背後。
+  //   身體站在球拍後面 back 公尺，左右跟著球拍走一部分（follow、shift），所以不會整個人跟著拍子跑；
+  //   移動有速度上限（speed）和反應時間（lagX、lagZ），揮拍時身體幾乎不動。
+  //   球拍在身體右邊用正手（'fh'），偏到左邊用反手（'bh'）；fhAt／bhAt 是換手的門檻（有緩衝，不會一直切換）。
+  //   behind：拍子最多只能在身體後面這麼遠（引拍），所以退台要等腳步跟上，拍子不會比人先跑到後面
+  const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 3.4, lagX: 0.16, lagZ: 0.3, fhAt: 0.06, bhAt: -0.06, behind: 0.15 };
 
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
@@ -213,10 +227,10 @@
       phase: 'serveWait', timer: 0, hitter: 'p',
       serveOwn: false, recvBounced: false, netTouched: false, netHit: false,
       ball: { x: 0, y: 0.12, z: PAD.restZ, vx: 0, vy: 0, vz: 0, spin: 'none', spinTop: 0, spinSide: 0 },
-      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0 },
+      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1) },
       robot: { x: 0, y: 0.2, z: ROB.zRest, plan: null, react: 0, noise: 0, lock: false, swing: 0, mood: 'idle', moodT: 0, tossHand: 0 },
       // 雙人模式玩家 2 的球拍：世界座標，在遠端（z < 0），可動範圍是 PAD 前後翻過來
-      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0 },
+      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1) },
       rallyHits: 0, longest: 0, smashWins: 0, totalHits: { p: 0, r: 0 }, perfects: { p: 0, r: 0 }, lastPerfect: false,
       aim: { x: 0, z: -0.8 }, serveData: null, lastShot: { p: 'drive', r: 'drive' },
       hint: null, winner: null, events: [], time: 0,
@@ -250,15 +264,15 @@
   const SERVE_X = HX - 0.06;
   function holdBall(g) {
     const b = g.ball;
-    if (g.server === 'p') { b.x = clamp(g.pad.x - 0.13, -SERVE_X, SERVE_X); b.z = Math.max(g.pad.z, 1.45) - 0.02; b.y = 0.12; }
-    else if (g.mode === 'pvp') { b.x = clamp(g.pad2.x + 0.13, -SERVE_X, SERVE_X); b.z = Math.min(g.pad2.z, -1.45) + 0.02; b.y = 0.12; }
+    if (g.server === 'p') { b.x = clamp(g.pad.x - 0.13, -SERVE_X, SERVE_X); b.z = clamp(g.pad.z, 1.45, PAD.serveZ) - 0.02; b.y = 0.12; }
+    else if (g.mode === 'pvp') { b.x = clamp(g.pad2.x + 0.13, -SERVE_X, SERVE_X); b.z = clamp(g.pad2.z, -PAD.serveZ, -1.45) + 0.02; b.y = 0.12; }
     else { b.x = clamp(g.robot.x + 0.13, -SERVE_X, SERVE_X); b.z = Math.min(g.robot.z, -1.45) + 0.02; b.y = 0.12; }
   }
 
   // 發球瞄準點跟著發球那一方的球拍走（雙人模式玩家 2 發球時前後翻過來）
   function updateAim(g) {
     const s = g.server === 'r' ? -1 : 1, p = padOf(g, g.server);
-    const zn = clamp((s * p.z - 1.4) / (PAD.zMax - 1.4), 0, 1);
+    const zn = clamp((s * p.z - 1.4) / (PAD.serveZ - 1.4), 0, 1);
     g.aim.x = clamp(p.x * 0.85, -0.62, 0.62);
     g.aim.z = -s * (0.42 + 0.78 * zn);
   }
@@ -407,8 +421,12 @@
 
   // 擊球時機：球落台彈起後，快到最高點、還在上升的時候（最佳擊球點）打到就是「完美」。
   // tau 是離最佳擊球點的時間（秒，遊戲時間）：負的是太早（球才剛彈起來），正的是太晚（球已經過了最高點往下掉）
+  // 退台時（球已經飛過端線後面 FAR.far 公尺）來不及在最高點打，最佳擊球點改成球落回桌面高度附近（y ≈ 0.1）的時候
   function timingOf(g, b) {
-    const tau = -b.vy / spinAccel(b.spinTop || 0, 0).gy + SPINFX.sweetLead, w = g.diff.perfect || 0.065;
+    const w = g.diff.perfect || 0.065;
+    let tau;
+    if (Math.abs(b.z) > HZ + FAR.far && b.vy < 0) tau = (0.1 - b.y) / Math.max(0.6, -b.vy);
+    else tau = -b.vy / spinAccel(b.spinTop || 0, 0).gy + SPINFX.sweetLead;
     return { tau, grade: Math.abs(tau) <= w ? 'perfect' : tau < 0 ? 'early' : 'late' };
   }
 
@@ -440,6 +458,11 @@
     } else {
       Tf = 0.5 - 0.1 * clamp(push, 0, 1); zt = -0.72 - 0.4 * rng();
     }
+    // 退台：離桌遠了，扣殺變成全力拉球（爆衝），放短變成削球（下旋長球，守備型打法），擋球擋不到變成一般回球
+    const far = s * b.z - HZ > FAR.far;
+    if (far && type === 'smash') { type = 'loop'; top = 1; Tf = 0.44; zt = -0.95 - 0.2 * rng(); sig -= 0.02; }
+    else if (far && type === 'drop') { type = 'chop'; top = -0.9; Tf = 0.56; zt = -0.85 - 0.3 * rng(); }
+    else if (far && type === 'block') type = 'drive';
     // 引拍後往前揮＝拉球：拉得越後面、揮得越快，上旋越強。斜著往前揮，有一部分變成側旋（側上旋）
     const sw = swingPath(p, s);
     let loopSide = 0;
@@ -448,6 +471,9 @@
       const ang = Math.atan2(sw.lat, sw.back); // 0：直直往前拉；接近 ±90°：幾乎是橫著拉
       type = 'loop'; top = Math.max(top, k * Math.cos(ang)); loopSide = 0.9 * k * Math.sin(ang);
     }
+    // 反手（球拍在身體左邊）：拍子在身前揮，動作小、出手快，但拉不出正手那麼強的上旋
+    if (p.body && p.body.hand === 'bh') { Tf *= SPINFX.bhTempo; if (type === 'loop') { top *= SPINFX.bhTop; loopSide *= SPINFX.bhTop; } }
+    Tf *= farTempo(s * b.z);
     // 左右揮：側旋，球往揮的方向彎（落點照舊，彎度算在瞄準裡），揮得越快側旋越強。
     // 往自己右手邊揮是右側旋、往左揮是左側旋；平著橫揮會帶一點上旋，往後拉著橫揮則是側下旋
     const swipe = Math.sign(side) * clamp((Math.abs(side) - 0.8) / 1.4, 0, 1);
@@ -485,7 +511,7 @@
     g.lastPerfect = perfect;
     g.hitter = who; g.lastShot[who] = type; g.totalHits[who]++; p.swing = 1;
     launch(g, v, w);
-    g.events.push({ kind: 'hit', who, type, x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide, edge, timing: tm.grade, perfect });
+    g.events.push({ kind: 'hit', who, type, hand: p.body ? p.body.hand : 'fh', x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide, edge, timing: tm.grade, perfect });
     if (g.mode === 'pvp') { g.hint = predictBounce(g, otherSide(who)); g.sweet = predictSweet(g, otherSide(who)); }
     else planRobot(g);
   }
@@ -498,6 +524,7 @@
     let type = 'drive', v;
     const w = { top: 0, side: 0 };
     const awayX = () => -Math.sign(p.x || rng() - 0.5) * rand(0.35, 0.62);
+    const far = -b.z - HZ > FAR.far, pFar = p.z - HZ > FAR.far;
     if (rng() < errP) {
       const m = rng();
       type = 'error';
@@ -511,8 +538,12 @@
       }
     } else {
       let xt, zt, Tf;
-      if (b.y > 0.3 && rng() < d.smash) { type = 'smash'; Tf = rand(0.3, 0.34); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
-      else if (rng() < d.drop && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.56; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
+      if (far) {
+        // 退台對拉：R-11 在遠處用拉球回擊，弧線高、上旋強
+        type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-d.spread, d.spread);
+        w.top = Math.max(0.55, d.spinMax * rand(0.7, 1));
+      } else if (b.y > 0.3 && rng() < d.smash) { type = 'smash'; Tf = rand(0.3, 0.34); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
+      else if (rng() < d.drop + (pFar ? FAR.dropAdd : 0) && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.56; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
       else {
         Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.55, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-d.spread, d.spread);
         if (rng() < d.spin) { // 旋轉球：上旋、下旋長球，或往外彎的側旋
@@ -522,6 +553,7 @@
           else { w.side = (xt >= 0 ? 1 : -1) * k; w.top = 0.3 * k; }
         }
       }
+      Tf *= farTempo(-b.z);
       v = aimVelocity(b, xt, zt, Tf, w);
       for (let n = 0; n < 14 && netMargin(b, v, w) < 0.03; n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
     }
@@ -531,18 +563,22 @@
     g.events.push({ kind: 'hit', who: 'r', type, x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide });
   }
 
+  // 離桌越遠，回球飛得越久（z 是擊球位置離球網的距離，公尺）
+  const farTempo = (z) => 1 + FAR.tfPerM * Math.max(0, z - FAR.near);
+  // 球最低掉到哪裡還打得到：在桌邊是桌面下 10 公分，退台後可以撈到 FAR.lowY
+  const lowest = (b) => (Math.abs(b.z) > HZ + FAR.far ? FAR.lowY : -0.1);
   function checkHits(g) {
     if (g.phase !== 'rally' || !g.recvBounced) return;
     const b = g.ball;
     if (g.hitter === 'r' && b.vz > 0) {
       const p = g.pad;
-      if (Math.abs(b.z - p.z) < 0.075 && Math.abs(b.x - p.x) < g.diff.pReach + SPINFX.edgeW && b.y > -0.1 && b.y < 0.9) playerHit(g);
+      if (Math.abs(b.z - p.z) < 0.075 && Math.abs(b.x - p.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g);
     } else if (g.hitter === 'p' && b.vz < 0 && g.mode === 'pvp') {
       const q = g.pad2;
-      if (Math.abs(b.z - q.z) < 0.075 && Math.abs(b.x - q.x) < g.diff.pReach + SPINFX.edgeW && b.y > -0.1 && b.y < 0.9) playerHit(g, 'r');
+      if (Math.abs(b.z - q.z) < 0.075 && Math.abs(b.x - q.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g, 'r');
     } else if (g.hitter === 'p' && b.vz < 0) {
       const r = g.robot;
-      if (Math.abs(b.z - r.z) < 0.075 && Math.abs(b.x - r.x) < g.diff.rReach && b.y > -0.1 && b.y < 0.9) robotHit(g);
+      if (Math.abs(b.z - r.z) < 0.075 && Math.abs(b.x - r.x) < g.diff.rReach && b.y > lowest(b) && b.y < 0.9) robotHit(g);
     }
   }
 
@@ -578,7 +614,11 @@
 
   function planRobot(g) {
     const s = Object.assign({}, g.ball), ev = [], dt = 1 / 240, zMin = g.diff.rZmin;
-    let bounced = false, apex = null, plane = null, last = null;
+    // 兇的拉球（上旋強或球快）：R-11 退台，等球落回桌面高度附近再拉回去
+    const pushed = (g.ball.spinTop || 0) >= FAR.pushTop || Math.hypot(g.ball.vx, g.ball.vz) >= FAR.pushSpd;
+    const deep = pushed ? ROB.zFar : ROB.zDeep;
+    let bounced = false, apex = null, plane = null, last = null, drop = null;
+    const path = []; // 退台時記下彈起後的球路，邊退邊對準球會經過的左右位置
     outer: for (let t = 0; t < 3; t += dt) {
       ev.length = 0; stepBall(s, dt, ev);
       for (const e of ev) {
@@ -588,17 +628,20 @@
       if (bounced) {
         if (!apex && s.vy <= 0) apex = { x: s.x, y: s.y, z: s.z };
         if (!plane && s.z <= zMin) plane = { x: s.x, y: s.y, z: s.z };
+        if (apex && !drop && s.vy < 0 && s.y <= 0.12) drop = { x: s.x, y: s.y, z: s.z };
+        if (pushed && s.z < -HZ) path.push({ x: s.x, z: s.z });
         last = { x: s.x, y: s.y, z: s.z };
-        if (s.z < ROB.zDeep) break;
+        if (s.z < deep) break;
       }
     }
     const r = g.robot;
     if (!bounced || !last) { r.plan = null; return; }
     let target;
-    if (apex && apex.z <= zMin && apex.z >= ROB.zDeep) target = apex;
+    if (pushed && drop && drop.z < ROB.zDeep) target = drop;
+    else if (apex && apex.z <= zMin && apex.z >= ROB.zDeep) target = apex;
     else if (apex && apex.z > zMin) target = plane || last;
     else target = last;
-    r.plan = { x: clamp(target.x, -ROB.xMax, ROB.xMax), y: target.y, z: clamp(target.z, ROB.zDeep, zMin) };
+    r.plan = { x: clamp(target.x, -ROB.xMax, ROB.xMax), y: target.y, z: clamp(target.z, deep, zMin), path: pushed && path.length ? path : null };
     r.react = g.diff.rReact; r.noise = gauss() * g.diff.rNoise;
   }
 
@@ -610,12 +653,17 @@
     const live = (g.phase === 'rally' || g.phase === 'serve') && g.hitter === 'p';
     if (live && r.plan) {
       r.react -= h;
-      if (r.react <= 0) { tx = r.plan.x + r.noise; tz = r.plan.z; } else { tx = r.x; tz = r.z; }
+      if (r.react <= 0) {
+        tx = r.plan.x + r.noise; tz = r.plan.z;
+        // 退台中：還沒退到預定位置時，先對準球經過自己現在這個深度的左右位置
+        const P = r.plan.path;
+        if (P && P.length) { let best = P[0]; for (const q of P) if (Math.abs(q.z - r.z) < Math.abs(best.z - r.z)) best = q; tx = clamp(best.x, -ROB.xMax, ROB.xMax) + r.noise; }
+      } else { tx = r.x; tz = r.z; }
     } else if (g.phase === 'serveWait' && g.server === 'r') { tx = r.x; tz = -1.5; }
     else if (live) { tx = r.x; tz = r.z; }
     const sx = d.rSpeed * h, sz = d.rSpeed * d.rZ * h;
     r.x += clamp(tx - r.x, -sx, sx); r.z += clamp(tz - r.z, -sz, sz);
-    const ty = live && b.z < 0 ? clamp(b.y, -0.05, 0.7) : 0.22;
+    const ty = live && b.z < 0 ? clamp(b.y, lowest(b), 0.7) : 0.22;
     r.y += (ty - r.y) * (1 - Math.exp(-h * 14));
   }
 
@@ -638,6 +686,32 @@
     moveRobot(g, h);
   }
 
+  // ---------- the person holding the paddle ----------
+  // s = 1：近端（玩家、玩家 1）；s = -1：遠端（雙人模式的玩家 2）
+  function newBody(s) { return { x: 0, z: s * (PAD.restZ + BODY.back), vx: 0, vz: 0, hand: 'fh', s }; }
+  // 身體每幀跟著球拍走；連線對戰的加入者不跑 update，也要自己呼叫這個（球拍位置是自己手指決定的）
+  function updateBody(p, dt) {
+    const b = p.body || (p.body = newBody(p.z < 0 ? -1 : 1)), s = b.s;
+    const px = s * p.x, pz = s * p.z;
+    let bx = s * b.x, bz = s * b.z, vx = s * b.vx, vz = s * b.vz;
+    const tx = px * BODY.follow + BODY.shift, tz = Math.max(pz + BODY.back, HZ + 0.3);
+    // 想去的速度：離目標越遠越快，但不超過 speed；實際速度慢慢追上（腳步有慣性）
+    const wx = clamp((tx - bx) / BODY.lagX, -BODY.speed, BODY.speed), wz = clamp((tz - bz) / BODY.lagZ, -BODY.speed * 0.8, BODY.speed * 0.8);
+    const a = 1 - Math.exp(-dt * 14);
+    vx += (wx - vx) * a; vz += (wz - vz) * a;
+    bx += vx * dt; bz += vz * dt;
+    // 球拍不能離身體太遠（手臂長度）：拍子跑太遠時身體被拉過去
+    const reach = 0.78;
+    if (px - bx > reach) bx = px - reach; else if (bx - px > reach * 0.7) bx = px + reach * 0.7;
+    if (bz - pz > 0.95) bz = pz + 0.95;
+    if (pz > bz + BODY.behind) p.z = s * (bz + BODY.behind);
+    const rel = px - bx;
+    if (b.hand === 'fh' && rel < BODY.bhAt) b.hand = 'bh';
+    else if (b.hand === 'bh' && rel > BODY.fhAt) b.hand = 'fh';
+    b.x = s * bx; b.z = s * bz; b.vx = s * vx; b.vz = s * vz;
+    return b;
+  }
+
   // paddle follows its target (tx, tz); its smoothed velocity decides the shot
   function movePad(p, dt, zLo, zHi) {
     if (!p.lock) {
@@ -653,7 +727,7 @@
   }
   // paddle rises to meet a ball coming its way
   function padHeight(p, b, coming, dt) {
-    const ty = p.lock ? b.y : coming ? clamp(b.y, -0.05, 0.7) : 0.2;
+    const ty = p.lock ? b.y : coming ? clamp(b.y, lowest(b), 0.7) : 0.2;
     p.y += (ty - p.y) * (1 - Math.exp(-dt * 16));
   }
 
@@ -662,8 +736,10 @@
     dt = Math.min(dt, 0.05);
     g.time += dt;
     const p = g.pad, b = g.ball, pvp = g.mode === 'pvp';
-    movePad(p, dt, PAD.zMin, PAD.zMax); trackPad(p, g.time);
-    if (pvp) { movePad(g.pad2, dt, -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); }
+    // 準備發球時站不遠：拿球的位置最遠到 PAD.serveZ，再遠球就不在手上了
+    const srvP = g.phase === 'serveWait' && g.server === 'p', srvR = g.phase === 'serveWait' && g.server === 'r';
+    movePad(p, dt, PAD.zMin, srvP ? PAD.serveZ : PAD.zMax); trackPad(p, g.time); updateBody(p, dt);
+    if (pvp) { movePad(g.pad2, dt, srvR ? -PAD.serveZ : -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
     g.robot.swing = Math.max(0, g.robot.swing - dt * 5);
     if (g.robot.moodT > 0) { g.robot.moodT -= dt; if (g.robot.moodT <= 0) g.robot.mood = 'idle'; }
     if (g.phase === 'over') return;
@@ -677,6 +753,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, timingOf, spinAccel, receiveKick, movePad, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);
