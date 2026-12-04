@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 2; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
+  const VERSION = 3; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
   const ROOM_PREFIX = 'r11tt-'; // PeerJS 公開伺服器上的 ID 是大家共用的，加前綴避免撞到別人
   const PHASES = ['serveWait', 'toss', 'serve', 'rally', 'dead', 'break', 'over'];
 
@@ -128,13 +128,15 @@
 
   // ---------- 加入者 → 房主：球拍的目標位置 ----------
   // 加入者在自己的視角是近端（z > 0）；送給房主時翻成遠端的 pad2 座標
-  function inputMsg(tx, tz) { return { t: 'i', x: r4(-tx), z: r4(-tz) }; }
+  // az：前後自動對準在加入者那邊算出來、球拍要前後移多少（房主照這個滑，滑的部分不算揮拍速度）
+  function inputMsg(tx, tz, az) { return { t: 'i', x: r4(-tx), z: r4(-tz), a: r4(-(az || 0)) }; }
   // 房主收到後只接受合理範圍內的數字
   function readInput(msg, PAD) {
     if (!msg || msg.t !== 'i') return null;
     const x = num(msg.x, NaN), z = num(msg.z, NaN);
     if (!isFinite(x) || !isFinite(z)) return null;
-    return { tx: Math.max(PAD.xMin, Math.min(PAD.xMax, x)), tz: Math.max(-PAD.zMax, Math.min(-PAD.zMin, z)) };
+    const span = PAD.zMax - PAD.zMin, a = num(msg.a, 0);
+    return { tx: Math.max(PAD.xMin, Math.min(PAD.xMax, x)), tz: Math.max(-PAD.zMax, Math.min(-PAD.zMin, z)), az: isFinite(a) ? Math.max(-span, Math.min(span, a)) : 0 };
   }
 
   // 加入者在兩張快照之間自己往前推球，畫面才不會一頓一頓（下一張快照來了就以房主為準）
