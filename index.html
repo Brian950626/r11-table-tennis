@@ -300,6 +300,7 @@ button { font: inherit; color: inherit; }
       <div class="toggles">
       <label class="sound"><input type="checkbox" id="snd1" checked> 音效</label>
       <label class="sound"><input type="checkbox" id="vib1"> 震動</label>
+      <label class="sound"><input type="checkbox" id="ast1" checked> 前後自動對準</label>
       </div>
       <div class="howto-wrap">
       <p class="label">怎麼玩</p>
@@ -311,10 +312,11 @@ button { font: inherit; color: inherit; }
       </dl>
       <dl class="howto cpu-only">
         <div><dt>移動</dt><dd>手機在畫面上任意處拖曳；電腦移動滑鼠，或用方向鍵／WASD。</dd></div>
+        <div><dt>自動對準</dt><dd>開著「前後自動對準」時，對方一擊球，球拍會自己前後移到接得到的地方，你只要管左右。想退台對拉就往後站，它會在你附近幫你找擊球點。要拿到<b>完美</b>還是得自己站對位置。</dd></div>
         <div><dt>方向</dt><dd>擊球瞬間往左或往右移動，球就往那邊飛；動太大會出界。</dd></div>
         <div><dt>扣殺</dt><dd>擊球瞬間用力往前推。球要彈得夠高再扣，低球容易掛網。</dd></div>
         <div><dt>放短</dt><dd>擊球瞬間用力往後拉，球會落在網前。</dd></div>
-        <div><dt>時機</dt><dd>球落台彈起來、快到最高點時打到＝<b>完美</b>：落點不會偏、球更快，來球的旋轉也不影響。簡單和普通會用準星標出最佳擊球點，往前或往後站去對準它；球外面出現亮圈時就是完美時機。</dd></div>
+        <div><dt>時機</dt><dd>球落台彈起來、快到最高點時打到＝<b>完美</b>：落點不會偏、球更快，來球的旋轉也不影響。簡單和普通會用準星標出最佳擊球點，往前或往後站去對準它（開著自動對準也一樣：自己站到準星的位置才算完美）；球外面出現亮圈時就是完美時機。</dd></div>
         <div><dt>擋球</dt><dd>拍子不動去擋快球：借來球的力量回去，比較穩，來球的旋轉卸掉一半。</dd></div>
         <div><dt>旋轉</dt><dd>擊球瞬間輕推＝上旋，落到對面桌上會加速往前衝；輕拉＝下旋，落台後會變慢。往右揮＝右側旋、往左揮＝左側旋（球往揮的方向彎），揮得越快越強。推得越快，球也飛得越快。</dd></div>
         <div><dt>打側面</dt><dd>球偏在拍子右邊＝摩擦到球的左側，球往右彎；偏在左邊＝摩擦到球的右側，球往左彎。跟揮拍方向相反的那一側，側旋會反過來。</dd></div>
@@ -344,6 +346,7 @@ button { font: inherit; color: inherit; }
       <div class="toggles">
       <label class="sound"><input type="checkbox" id="snd2" checked> 音效</label>
       <label class="sound"><input type="checkbox" id="vib2"> 震動</label>
+      <label class="sound"><input type="checkbox" id="ast2" checked> 前後自動對準</label>
       </div>
     </div>
   </div>
@@ -433,6 +436,9 @@ button { font: inherit; color: inherit; }
   // vibration starts off for reduced-motion users; a saved choice wins either way
   let vibeOn = !reduced;
   try { const v = localStorage.getItem('r11-vibe'); if (v === '1' || v === '0') vibeOn = v === '1'; } catch (e) { /* storage unavailable */ }
+  // 前後自動對準：對方一擊球，球拍自己滑到接得到的深度，玩家只要管左右（engine.js 的 ASSIST）
+  let assistOn = true;
+  try { if (localStorage.getItem('r11-assist') === '0') assistOn = false; } catch (e) { /* storage unavailable */ }
   // mode: 'cpu' = vs R-11, 'pvp' = two players on one device ('r' side becomes player 2), 'online' = two devices
   let modeKey = 'cpu', pvpFirst = 'p';
   try { const mk = localStorage.getItem('r11-mode'); if (mk === 'pvp' || mk === 'online') modeKey = mk; } catch (e) { /* storage unavailable */ }
@@ -456,7 +462,7 @@ button { font: inherit; color: inherit; }
   const keys = new Set();
   // online session (see "online" below). role: null = not in a room, 'host' = created the room (runs the engine, plays 'p'),
   // 'join' = joined it (plays 'r' on the host, but sees itself at the near end as 'p')
-  const net = { role: null, peer: null, conn: null, code: '', state: 'idle', remote: { tx: 0, tz: -PAD.restZ }, oppSkin: '', diff: 'normal', bestOf: 1,
+  const net = { role: null, peer: null, conn: null, code: '', state: 'idle', remote: { tx: 0, tz: -PAD.restZ, az: 0 }, oppSkin: '', diff: 'normal', bestOf: 1,
     out: [], rtt: 0, lastMsg: 0, lostAt: 0, retryAt: 0, psHold: 0, dialAt: 0, fresh: false };
   // two players sharing this one device (top-down camera, split-screen controls); online play uses the normal view
   const isLocalPvp = () => game.mode === 'pvp' && !net.role;
@@ -1516,7 +1522,9 @@ button { font: inherit; color: inherit; }
     } else if (running && !paused && pointsPlayed < 5 && (game.phase === 'rally' || game.phase === 'serve')) {
       html = '擊球瞬間<b>輕推＝上旋</b>、<b>用力推＝扣殺</b>；<b>輕拉＝下旋</b>、<b>用力拉＝放短</b>；左右改方向，快速揮＝<b>側旋</b>';
     } else if (running && !paused && pointsPlayed < 10 && (game.phase === 'rally' || game.phase === 'serve')) {
-      html = '球彈起來<b>快到最高點</b>時打到＝<b>完美</b>，不會打偏；' + (game.diff.sweet ? '往前或往後站，對準<b>準星</b>' : '看球外面的<b>亮圈</b>');
+      html = assistOn && !isPvp()
+        ? '前後會<b>自動對準</b>，你只管左右；' + (game.diff.sweet ? '自己站到<b>準星</b>的位置打＝<b>完美</b>' : '球外面出現<b>亮圈</b>時打到＝<b>完美</b>')
+        : '球彈起來<b>快到最高點</b>時打到＝<b>完美</b>，不會打偏；' + (game.diff.sweet ? '往前或往後站，對準<b>準星</b>' : '看球外面的<b>亮圈</b>');
     } else if (running && !paused && pointsPlayed < 15 && (game.phase === 'rally' || game.phase === 'serve')) {
       html = '球的顏色：<b class="c-top">紅＝上旋</b>，輕拉化解；<b class="c-back">青＝下旋</b>，輕推化解；<b class="c-side">紫＝側旋</b>';
     } else if (running && !paused && pointsPlayed < 20 && (game.phase === 'rally' || game.phase === 'serve')) {
@@ -1651,7 +1659,8 @@ button { font: inherit; color: inherit; }
   }
 
   // ---------------- input ----------------
-  function clampInput() { input.tx = clamp(input.tx, PAD.xMin, PAD.xMax); input.tz = clamp(input.tz, PAD.zMin, PAD.zMax); }
+  // 自動對準把球拍往前後移了 az：手指的範圍跟著移，這樣從對準後的位置往前推、往後拉都還有空間
+  function clampInput() { const a = game.pad.az || 0; input.tx = clamp(input.tx, PAD.xMin, PAD.xMax); input.tz = clamp(input.tz, PAD.zMin - a, PAD.zMax - a); }
   // who: 'p' = you / player 1, 'r' = player 2 (two-player mode only)
   function tryServe(who) {
     who = who === 'r' ? 'r' : 'p';
@@ -1684,7 +1693,7 @@ button { font: inherit; color: inherit; }
     const w = keyToWorld(dx, dy);
     return { x: (w.x * 1.6) / f0, z: (w.z * 1.25) / f0 };
   }
-  function clampInput2() { input2.tx = clamp(input2.tx, PAD.xMin, PAD.xMax); input2.tz = clamp(input2.tz, -PAD.zMax, -PAD.zMin); }
+  function clampInput2() { const a = game.pad2.az || 0; input2.tx = clamp(input2.tx, PAD.xMin, PAD.xMax); input2.tz = clamp(input2.tz, -PAD.zMax - a, -PAD.zMin - a); }
   const touches = new Map();
   function releaseTouches() { touches.clear(); }
   function pvpDown(e) {
@@ -1792,6 +1801,10 @@ button { font: inherit; color: inherit; }
   function setSound(on) {
     soundOn = on; $('snd1').checked = on; $('snd2').checked = on;
     try { localStorage.setItem('r11-sound', on ? '1' : '0'); } catch (e) { /* ignore */ }
+  }
+  function setAssist(on, save) {
+    assistOn = on; $('ast1').checked = on; $('ast2').checked = on;
+    if (save) { try { localStorage.setItem('r11-assist', on ? '1' : '0'); } catch (e) { /* ignore */ } }
   }
   function setVibe(on, save) {
     vibeOn = on; $('vib1').checked = on; $('vib2').checked = on;
@@ -1924,6 +1937,7 @@ button { font: inherit; color: inherit; }
   // turning sound back on answers with a tick; turning vibration on answers with a short buzz
   for (const id of ['snd1', 'snd2']) $(id).addEventListener('change', (e) => { if (e.target.checked) { Sound.init(); Sound.click(); } });
   for (const id of ['vib1', 'vib2']) $(id).addEventListener('change', (e) => { setVibe(e.target.checked, true); buzz(BUZZ.drive); });
+  for (const id of ['ast1', 'ast2']) $(id).addEventListener('change', (e) => setAssist(e.target.checked, true));
   // every button ticks softly, except 發球 (the toss sound already answers it)
   gameEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && b.id !== 'bServe') { Sound.init(); Sound.click(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
@@ -1972,7 +1986,7 @@ button { font: inherit; color: inherit; }
   function resetNet() {
     const c = net.conn, p = net.peer;
     net.conn = null; net.peer = null; net.role = null; net.state = 'idle'; net.code = ''; net.out.length = 0; net.rtt = 0;
-    net.oppSkin = ''; net.remote.tx = 0; net.remote.tz = -PAD.restZ; net.dialAt = 0;
+    net.oppSkin = ''; net.remote.tx = 0; net.remote.tz = -PAD.restZ; net.remote.az = 0; net.dialAt = 0;
     try { if (c) c.close(); } catch (e) { /* ignore */ }
     try { if (p) p.destroy(); } catch (e) { /* ignore */ }
   }
@@ -2072,7 +2086,7 @@ button { font: inherit; color: inherit; }
         if (running && game.mode === 'pvp') { net.state = 'playing'; setPauseNote(''); netSend(Object.assign({ t: 'rejoin' }, matchInfo())); return; } // came back
         net.state = 'playing'; startOnlineMatch(false); return;
       }
-      if (m.t === 'i') { const p = ON.readInput(m, PAD); if (p) { net.remote.tx = p.tx; net.remote.tz = p.tz; } return; }
+      if (m.t === 'i') { const p = ON.readInput(m, PAD); if (p) { net.remote.tx = p.tx; net.remote.tz = p.tz; net.remote.az = p.az; } return; }
       if (m.t === 'serve') { if (running && !paused && game.phase === 'serveWait' && game.server === 'r') E.serve(game, 'r'); return; }
       if (m.t === 'pause') { pause(true); return; }
       if (m.t === 'resume') { resume(true); return; }
@@ -2088,7 +2102,7 @@ button { font: inherit; color: inherit; }
   // host: a new match; a rematch lets the other player serve first
   function startOnlineMatch(rematch) {
     pvpFirst = rematch ? (pvpFirst === 'p' ? 'r' : 'p') : 'p';
-    net.remote.tx = 0; net.remote.tz = -PAD.restZ; net.out.length = 0;
+    net.remote.tx = 0; net.remote.tz = -PAD.restZ; net.remote.az = 0; net.out.length = 0;
     beginPlay(E.createGame(net.diff, { mode: 'pvp', first: pvpFirst, bestOf: net.bestOf }));
     netSend(Object.assign({ t: 'start' }, matchInfo()));
   }
@@ -2110,16 +2124,22 @@ button { font: inherit; color: inherit; }
     for (const e of evs) game.events.push(e);
     ON.extrapolate(E, game, Math.min(0.1, net.rtt / 2000)); // it left the host half a round trip ago
     net.fresh = true;
+    // 前後自動對準在自己這邊算（看得到的球），把移了多少送給房主
+    for (const e of evs) {
+      if (e.kind === 'hit' && e.who === 'r' && game.pad.auto) E.aimRecv(game, 'p');
+      else if ((e.kind === 'hit' && e.who === 'p') || e.kind === 'point' || e.kind === 'serveReady') { game.pad.az = 0; game.pad.recv = null; }
+    }
     // pausing follows the host, unless we just asked it to change
     if (performance.now() > net.psHold && net.state === 'playing') { if (sn.ps && !paused) pause(true); else if (!sn.ps && paused) resume(true); }
   }
   // joiner, every frame: our paddle answers the finger at once; the ball keeps flying until the next snapshot
   function joinerStep(dt) {
+    if (game.pad.recv) E.assistStep(game, game.pad);
     E.movePad(game.pad, dt, PAD.zMin, game.phase === 'serveWait' && game.server === 'p' ? PAD.serveZ : PAD.zMax); E.updateBody(game.pad, dt);
     if (net.fresh) net.fresh = false; else ON.extrapolate(E, game, dt);
     const r = game.robot;
     if (r.moodT > 0) { r.moodT -= dt; if (r.moodT <= 0) r.mood = 'idle'; }
-    netSend(ON.inputMsg(input.tx, input.tz));
+    netSend(ON.inputMsg(input.tx, input.tz, game.pad.az));
   }
   // host, every frame: keep this frame's events for the snapshot; draw the other player where their paddle is
   function hostStep() {
@@ -2181,11 +2201,13 @@ button { font: inherit; color: inherit; }
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
     if (running && !paused) {
       applyKeys(dt);
+      game.pad.auto = assistOn && !demoBot; game.pad2.auto = assistOn && net.role !== 'host';
+      clampInput(); if (isLocalPvp()) clampInput2();
       game.pad.tx = input.tx; game.pad.tz = input.tz;
       if (demoBot) demoBot.step(game, dt);
       if (net.role === 'join') joinerStep(dt); // online, joined: the host runs the game, we only draw it
       else {
-        if (net.role === 'host') { game.pad2.tx = net.remote.tx; game.pad2.tz = net.remote.tz; }
+        if (net.role === 'host') { game.pad2.tx = net.remote.tx; game.pad2.tz = net.remote.tz; game.pad2.az = net.remote.az || 0; }
         else { game.pad2.tx = input2.tx; game.pad2.tz = input2.tz; }
         E.update(game, dt);
         if (net.role === 'host') hostStep();
@@ -2371,7 +2393,7 @@ button { font: inherit; color: inherit; }
     if (data.skinId && SK.byId[data.skinId]) skinId = data.skinId;
     buildPicker('skinsMenu', 'skinDescMenu'); buildPicker('skinsPause', 'skinDescPause');
     setDiff(diffKey); setSound(soundOn); setSkin(skinId, false); setMode(modeKey); setBestOf(bestOf);
-    setVibe(vibeOn, false);
+    setVibe(vibeOn, false); setAssist(assistOn, false);
     if (roomParam) { $('joinCode').value = roomParam; setLobby('idle', `按「加入房間」進入房間 ${roomParam}`); }
     if (!canVibrate) for (const id of ['vib1', 'vib2']) $(id).closest('label').hidden = true;
     new ResizeObserver(resize).observe(gameEl);

@@ -208,5 +208,74 @@ ok(ev.over && m.winner === 'p' && m.match.games.p === 3, '五戰三勝：先拿�
 m = pvp({ bestOf: 3 }); m.score.p = 11; m.score.r = 11; m.phase = 'rally'; m.hitter = 'p'; E._test.point(m, 'p', 'miss');
 ok(m.match.games.p === 0 && !m.gameWinner, 'Deuce 中途（12:11）不算拿下這局');
 
+console.log('前後自動對準');
+// 懶惰的玩家：只對準左右，前後一直站在 zUser。回傳 R-11 打到桌上的球接到幾成
+function lazy(auto, zUser, seed) {
+  let st = seed; const rnd = () => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296);
+  E.setRng(rnd);
+  const g = E.createGame('normal', {});
+  g.pad.auto = auto;
+  let hits = 0, miss = 0, wait = 0, maxPush = 0;
+  for (let f = 0; f < 60 * 60 * 20 && hits + miss < 150 && g.phase !== 'over'; f++) {
+    for (const e of g.events) {
+      if (e.kind === 'hit' && e.who === 'p' && e.type !== 'serve') { hits++; maxPush = Math.max(maxPush, Math.abs(g.pad.vz)); }
+      if (e.kind === 'point' && e.hitter === 'r' && e.winner === 'r') miss++;
+    }
+    g.events.length = 0;
+    const t = g.sweet || g.hint;
+    g.pad.tx = g.hitter === 'r' && t ? t.x : 0; g.pad.tz = zUser;
+    if (g.phase === 'serveWait' && g.server === 'p' && (wait += 1 / 60) > 0.5) { E.serve(g); wait = 0; }
+    E.update(g, 1 / 60);
+  }
+  E.setRng(Math.random);
+  return { rate: hits / Math.max(1, hits + miss), maxPush };
+}
+for (const z of [1.0, 2.4]) {
+  const off = lazy(false, z, 11), on = lazy(true, z, 11);
+  ok(on.rate > off.rate + 0.1 && on.rate > 0.85, `只管左右、一直站在離網 ${z} 公尺：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到`);
+  ok(on.maxPush < 0.05, '自動對準滑動的部分不算揮拍速度（不會自己變成扣殺或放短）');
+}
+{
+  const g = E.createGame('normal', {});
+  g.phase = 'rally'; g.hitter = 'r'; g.recvBounced = false;
+  Object.assign(g.ball, { x: 0.2, y: 0.25, z: -1.2, vx: 0, vy: 1.2, vz: 6.5, spinTop: 0, spinSide: 0 });
+  const sw = E.predictSweet(g, 'p'), bo = E.predictBounce(g, 'p');
+  g.pad.tz = g.pad.z = sw.z;
+  const r0 = E.receiveZ(g, 'p');
+  ok(Math.abs(r0.z - sw.z) < 0.03, `站在最佳擊球點附近：自動對準不動（${r0.z.toFixed(2)}）`);
+  g.pad.tz = g.pad.z = Math.max(E.PAD.zMin, bo.z - 0.3);
+  const r = E.receiveZ(g, 'p');
+  ok(r.z > bo.z && r.z < sw.z, `站在落點前面（${g.pad.z.toFixed(2)}）打不到：往後移到打得到的地方（${r.z.toFixed(2)}，落點 ${bo.z.toFixed(2)}、最佳擊球點 ${sw.z.toFixed(2)}）`);
+  g.pad.auto = true; E.aimRecv(g, 'p');
+  ok(Math.abs(g.pad.z + g.pad.az - r.z) < 1e-9, '球拍的目標 = 玩家自己的位置 + 自動移的量');
+  // 玩家自己再走到準星：不會多移（每幀照他現在的位置重新算）
+  g.pad.tz = sw.z;
+  for (let i = 0; i < 30; i++) { E.assistStep(g, g.pad); E.movePad(g.pad, 1 / 60, E.PAD.zMin, E.PAD.zMax); }
+  ok(Math.abs(g.pad.z - sw.z) < 0.03 && Math.abs(g.pad.azs) < 0.03, `自己走到準星，球拍停在準星（${g.pad.z.toFixed(2)}），不會多退`);
+}
+// 會前後走位、會扣殺放短的測試機器人：開著自動對準也一樣打得好，扣殺、放短、拉球都還在
+{
+  const B = require('./bot.js');
+  const play = (auto) => {
+    let st = 5; const rnd = () => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296);
+    E.setRng(rnd);
+    const g = E.createGame('normal', {}), bot = B.create({ rng: rnd, mix: { smash: 0.15, drop: 0.07, loop: 0.3, far: 0.2 } });
+    g.pad.auto = auto;
+    const types = {}; let hits = 0, miss = 0;
+    for (let f = 0; f < 60 * 60 * 15 && g.phase !== 'over'; f++) {
+      for (const e of g.events) {
+        if (e.kind === 'hit' && e.who === 'p' && e.type !== 'serve') { hits++; types[e.type] = (types[e.type] || 0) + 1; }
+        if (e.kind === 'point' && e.hitter === 'r' && e.winner === 'r') miss++;
+      }
+      g.events.length = 0; bot.step(g, 1 / 60); E.update(g, 1 / 60);
+    }
+    E.setRng(Math.random);
+    return { rate: hits / Math.max(1, hits + miss), types };
+  };
+  const off = play(false), on = play(true);
+  ok(on.rate >= off.rate - 0.03, `會走位的機器人：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到（不會幫倒忙）`);
+  ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.drop || 0) + (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
+}
+
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);

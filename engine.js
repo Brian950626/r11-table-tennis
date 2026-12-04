@@ -44,6 +44,12 @@
   //   球拍在身體右邊用正手（'fh'），偏到左邊用反手（'bh'）；fhAt／bhAt 是換手的門檻（左右各 12 公分的緩衝，拍子在身體正前方時不會一直切換）。
   //   behind：拍子最多只能在身體後面這麼遠（引拍），所以退台要等腳步跟上，拍子不會比人先跑到後面
   const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 4.6, lagX: 0.1, lagZ: 0.2, fhAt: 0.12, bhAt: -0.12, behind: 0.15 };
+  // 前後自動對準（球拍的 auto = true 時）：對方一擊球，就算出這球打得到的那段路；玩家站的深度太前或太後時，
+  //   球拍自己前後滑到打得到的地方，玩家只要管左右。
+  //   keep：時機離最佳擊球點這麼多秒以內就不動（照玩家自己站的位置打，要完美還是得自己站對）；超過才移到這個範圍的邊上
+  //   滑動的部分（p.az 目標、p.azs 現在滑到哪）不算進揮拍速度和引拍，所以不會自己變成扣殺或放短
+  //   rate：滑過去的快慢（每秒）　vmax：最快幾 m/s（腳步跟得上）　lock：球再這麼多秒就到了就不再改（擊球那一下完全跟著手指）
+  const ASSIST = { rate: 10, vmax: 3.2, keep: 0.15, lock: 0.2 };
 
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
@@ -227,10 +233,10 @@
       phase: 'serveWait', timer: 0, hitter: 'p',
       serveOwn: false, recvBounced: false, netTouched: false, netHit: false,
       ball: { x: 0, y: 0.12, z: PAD.restZ, vx: 0, vy: 0, vz: 0, spin: 'none', spinTop: 0, spinSide: 0 },
-      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1) },
+      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1), auto: false, az: 0, azs: 0, recv: null },
       robot: { x: 0, y: 0.2, z: ROB.zRest, plan: null, react: 0, noise: 0, lock: false, swing: 0, mood: 'idle', moodT: 0, tossHand: 0 },
       // 雙人模式玩家 2 的球拍：世界座標，在遠端（z < 0），可動範圍是 PAD 前後翻過來
-      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1) },
+      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1), auto: false, az: 0, azs: 0, recv: null },
       rallyHits: 0, longest: 0, smashWins: 0, totalHits: { p: 0, r: 0 }, perfects: { p: 0, r: 0 }, lastPerfect: false,
       aim: { x: 0, z: -0.8 }, serveData: null, lastShot: { p: 'drive', r: 'drive' },
       hint: null, winner: null, events: [], time: 0,
@@ -253,7 +259,7 @@
     g.phase = 'serveWait'; g.timer = human(g, g.server) ? 0 : 1.1;
     g.hitter = g.server; g.serveOwn = false; g.recvBounced = false; g.netTouched = false; g.netHit = false;
     g.rallyHits = 0; g.pad.lock = false; g.robot.lock = false; g.robot.plan = null; g.hint = null; g.sweet = null; g.serveData = null;
-    g.pad2.lock = false;
+    g.pad2.lock = false; g.pad.az = 0; g.pad2.az = 0; g.pad.recv = null; g.pad2.recv = null;
     const b = g.ball; b.vx = b.vy = b.vz = 0; setSpin(b, 0, 0);
     holdBall(g);
     const gp = sp >= 10 && sp > sr ? 'p' : sr >= 10 && sr > sp ? 'r' : null;
@@ -308,9 +314,9 @@
     g.phase = 'serve'; g.hitter = S; g.serveOwn = false; g.recvBounced = false; g.netTouched = false; g.netHit = false;
     g.rallyHits = 1; g.totalHits[S]++;
     g.lastShot[S] = 'serve';
-    if (g.mode === 'pvp') { const p = padOf(g, S); p.swing = 1; p.lock = false; g.hint = predictBounce(g, otherSide(S)); g.sweet = predictSweet(g, otherSide(S)); }
+    if (g.mode === 'pvp') { const p = padOf(g, S); p.swing = 1; p.lock = false; g.hint = predictBounce(g, otherSide(S)); g.sweet = predictSweet(g, otherSide(S)); aimRecv(g, otherSide(S)); }
     else if (S === 'p') { g.pad.swing = 1; g.pad.lock = false; planRobot(g); }
-    else { g.robot.swing = 1; g.robot.lock = false; g.hint = predictBounce(g, 'p'); g.sweet = predictSweet(g, 'p'); }
+    else { g.robot.swing = 1; g.robot.lock = false; g.hint = predictBounce(g, 'p'); g.sweet = predictSweet(g, 'p'); aimRecv(g, 'p'); }
     g.events.push({ kind: 'hit', who: S, type: 'serve', x: b.x });
   }
 
@@ -406,11 +412,12 @@
     if (!h || h.length < 3) return { back: 0, lat: 0 };
     let iMax = 0;
     for (let i = 1; i < h.length; i++) if (s * h[i].z > s * h[iMax].z) iMax = i;
-    return { back: Math.max(0, s * (h[iMax].z - p.z)), lat: s * (p.x - h[iMax].x) };
+    const z = p.z - (p.azs || 0);
+    return { back: Math.max(0, s * (h[iMax].z - z)), lat: s * (p.x - h[iMax].x) };
   }
   function trackPad(p, t) {
     const h = p.hist || (p.hist = []);
-    h.push({ x: p.x, z: p.z, t });
+    h.push({ x: p.x, z: p.z - (p.azs || 0), t }); // 自動對準移的部分不算引拍
     while (h.length && t - h[0].t > PAD_HIST) h.shift();
   }
   // 擦邊的程度：0 是打在拍面上；球在擊球範圍外面那一圈時是 0.35～1（越外面越偏）
@@ -512,7 +519,8 @@
     g.hitter = who; g.lastShot[who] = type; g.totalHits[who]++; p.swing = 1;
     launch(g, v, w);
     g.events.push({ kind: 'hit', who, type, hand: p.body ? p.body.hand : 'fh', x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide, edge, timing: tm.grade, perfect });
-    if (g.mode === 'pvp') { g.hint = predictBounce(g, otherSide(who)); g.sweet = predictSweet(g, otherSide(who)); }
+    p.az = 0; p.recv = null; // 打完了：自動對準放開，回到玩家自己的位置
+    if (g.mode === 'pvp') { g.hint = predictBounce(g, otherSide(who)); g.sweet = predictSweet(g, otherSide(who)); aimRecv(g, otherSide(who)); }
     else planRobot(g);
   }
 
@@ -561,7 +569,7 @@
     }
     g.hitter = 'r'; g.lastShot.r = type; g.totalHits.r++; r.swing = 1; r.plan = null;
     launch(g, v, w);
-    g.hint = predictBounce(g, 'p'); g.sweet = predictSweet(g, 'p');
+    g.hint = predictBounce(g, 'p'); g.sweet = predictSweet(g, 'p'); aimRecv(g, 'p');
     g.events.push({ kind: 'hit', who: 'r', type, x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide });
   }
 
@@ -613,6 +621,59 @@
     }
     return null;
   }
+  // 前後自動對準：球在 who 這一邊彈起後、還打得到的那一段路（每一點的位置、時機、是不是退台）
+  function recvPath(g, who) {
+    const sg = who === 'r' ? -1 : 1, side = who, zc = HZ + FAR.far;
+    const s = Object.assign({}, g.ball), ev = [], pts = [];
+    let bounced = false, done = false;
+    for (let t = 0; t < 3 && !done; t += 1 / 240) {
+      ev.length = 0; stepBall(s, 1 / 240, ev);
+      for (const e of ev) {
+        if (e.type === 'bounce' && e.side === side && !bounced) bounced = true;
+        else if (e.type === 'bounce' && e.side !== side && !bounced) continue;
+        else if (e.type !== 'netcord') done = true;
+      }
+      if (done || !bounced) continue;
+      const z = sg * s.z;
+      if (sg * s.vz > 0 && z >= PAD.zMin && z <= PAD.zMax && s.y > lowest(s) && s.y < 0.9) pts.push({ x: s.x, z: s.z, depth: z, far: z > zc, tau: Math.abs(timingOf(g, s).tau) });
+    }
+    return pts.length ? { sg, pts } : null;
+  }
+  // 挑球拍該站的深度（d：玩家自己站的深度，離網的距離）：時機在最佳擊球點前後 ASSIST.keep 秒以內的地方，挑離他最近的。
+  //   近台和退台（球落回桌面高度附近）的擊球點都算，所以退台的人會留在後面、站前面的人留在前面
+  function pickDepth(pts, d) {
+    let tmin = Infinity;
+    for (const q of pts) tmin = Math.min(tmin, q.tau);
+    const lim = Math.max(ASSIST.keep, tmin + 0.004);
+    let best = null;
+    for (const q of pts) if (q.tau <= lim && (!best || Math.abs(q.depth - d) < Math.abs(best.depth - d))) best = q;
+    return best;
+  }
+  // 玩家站在現在的位置（pad.tz）時，自動對準會把球拍帶到哪裡（世界座標 { x, z }；球不會過來回傳 null）
+  function receiveZ(g, who) {
+    const path = recvPath(g, who), p = padOf(g, who);
+    if (!path) return null;
+    const q = pickDepth(path.pts, clamp(path.sg * p.tz, PAD.zMin, PAD.zMax));
+    return { x: q.x, z: q.z };
+  }
+  // 對方擊球（或發球）後，記下接球的人這一球打得到的路線；之後每幀照他站的位置重新挑（assistStep）
+  function aimRecv(g, who) {
+    const p = padOf(g, who);
+    p.recv = p.auto ? recvPath(g, who) : null;
+    assistStep(g, p);
+  }
+  // 每幀：照玩家自己的位置（球拍扣掉自動移的部分）挑擊球深度，算出要自動移多少（p.az）。
+  // 玩家自己走到準星也不會多移；往前推、往後拉的速度照樣算成扣殺、放短。
+  // 球快到了（ASSIST.lock 秒內）就不再改：擊球那一下往前推、往後拉，球拍完全跟著手指走
+  function assistStep(g, p) {
+    if (!p.recv) { p.az = 0; return; }
+    const u = p.z - (p.azs || 0), sg = p.recv.sg, b = g.ball;
+    if (sg * b.vz > 0.5 && sg * (p.z - b.z) < ASSIST.lock * sg * b.vz) return;
+    const q = pickDepth(p.recv.pts, clamp(sg * u, PAD.zMin, PAD.zMax));
+    p.az = q.z - u;
+  }
+
+
 
   function planRobot(g) {
     const s = Object.assign({}, g.ball), ev = [], dt = 1 / 240, zMin = g.diff.rZmin;
@@ -715,14 +776,19 @@
   }
 
   // paddle follows its target (tx, tz); its smoothed velocity decides the shot
+  // 自動對準：p.azs 往 p.az 滑，球拍跟著一起平移；這段平移不算進 vz（揮拍速度）
   function movePad(p, dt, zLo, zHi) {
     if (!p.lock) {
+      const az0 = p.azs || 0, step = ((p.az || 0) - az0) * (1 - Math.exp(-dt * ASSIST.rate)), lim = ASSIST.vmax * dt;
+      const daz = clamp(step, -lim, lim);
+      p.azs = az0 + daz;
       const k = 1 - Math.exp(-dt * 24);
       const nx = p.x + (clamp(p.tx, PAD.xMin, PAD.xMax) - p.x) * k;
-      const nz = p.z + (clamp(p.tz, zLo, zHi) - p.z) * k;
+      const z0 = clamp(p.z + daz, zLo, zHi);
+      const nz = z0 + (clamp(p.tz + p.azs, zLo, zHi) - z0) * k;
       const a = 1 - Math.exp(-dt / 0.07);
       p.vx += ((nx - p.x) / Math.max(dt, 1e-4) - p.vx) * a;
-      p.vz += ((nz - p.z) / Math.max(dt, 1e-4) - p.vz) * a;
+      p.vz += ((nz - z0) / Math.max(dt, 1e-4) - p.vz) * a;
       p.x = nx; p.z = nz;
     } else { p.vx *= 0.8; p.vz *= 0.8; }
     p.swing = Math.max(0, p.swing - dt * 5);
@@ -740,8 +806,9 @@
     const p = g.pad, b = g.ball, pvp = g.mode === 'pvp';
     // 準備發球時站不遠：拿球的位置最遠到 PAD.serveZ，再遠球就不在手上了
     const srvP = g.phase === 'serveWait' && g.server === 'p', srvR = g.phase === 'serveWait' && g.server === 'r';
+    if (p.recv) assistStep(g, p);
     movePad(p, dt, PAD.zMin, srvP ? PAD.serveZ : PAD.zMax); trackPad(p, g.time); updateBody(p, dt);
-    if (pvp) { movePad(g.pad2, dt, srvR ? -PAD.serveZ : -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
+    if (pvp) { if (g.pad2.recv) assistStep(g, g.pad2); movePad(g.pad2, dt, srvR ? -PAD.serveZ : -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
     g.robot.swing = Math.max(0, g.robot.swing - dt * 5);
     if (g.robot.moodT > 0) { g.robot.moodT -= dt; if (g.robot.moodT <= 0) g.robot.mood = 'idle'; }
     if (g.phase === 'over') return;
@@ -755,6 +822,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);
