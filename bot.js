@@ -3,7 +3,8 @@
 //
 // 用法：const bot = R11Bot.create({ rng, mix }); 每幀先 bot.step(g, dt) 再 PingPong.update(g, dt)。
 //   rng：亂數函式（預設 Math.random）
-//   mix：各種球的機率 { smash, drop, loop }，預設 { smash: 0.15, drop: 0.07, loop: 0 }（跟以前的測試機器人一樣）
+//   mix：各種球的機率 { smash, drop, loop, far }，預設 { smash: 0.15, drop: 0.07, loop: 0, far: 0 }（跟以前的測試機器人一樣）
+//     far：退台的機率：退到球落回桌面高度附近的地方再拉（對方的球越兇越常退）
 (function (root) {
   'use strict';
   const E = typeof module !== 'undefined' && module.exports ? require('./engine.js') : root.PingPong;
@@ -23,10 +24,25 @@
     return null;
   }
 
+  // 預測球彈過玩家這邊、過了最高點後，落回 y 這個高度時的位置（退台拉球的擊球點）
+  function predictDescent(g, y) {
+    const s = Object.assign({}, g.ball), ev = [];
+    let bounced = false;
+    for (let t = 0; t < 3; t += 1 / 480) {
+      ev.length = 0; E.stepBall(s, 1 / 480, ev);
+      for (const e of ev) {
+        if (e.type === 'bounce' && e.side === 'p') { if (bounced) return null; bounced = true; }
+        if (e.type === 'floor' || e.type === 'far') return null;
+      }
+      if (bounced && s.vy < 0 && s.y <= y) return { x: s.x, z: s.z };
+    }
+    return null;
+  }
+
   function create(opts) {
     opts = opts || {};
     const rnd = opts.rng || Math.random;
-    const mix = Object.assign({ smash: 0.15, drop: 0.07, loop: 0 }, opts.mix);
+    const mix = Object.assign({ smash: 0.15, drop: 0.07, loop: 0, far: 0 }, opts.mix);
     let waitT = 0, plan = null, style = 'drive';
     return {
       get style() { return style; },
@@ -43,6 +59,11 @@
             const r = rnd();
             style = r < mix.smash ? 'smash' : r < mix.smash + mix.drop ? 'drop' : r < mix.smash + mix.drop + mix.loop ? 'loop' : 'drive';
             plan = { x: x === null ? p.x : x + (rnd() - 0.5) * 0.18, z: zp };
+            if (mix.far > 0 && g.phase === 'rally') {
+              const b = g.ball, hot = (b.spinTop || 0) > 0.5 || Math.hypot(b.vx, b.vz) > 7;
+              const d = rnd() < mix.far * (hot ? 2 : 1) ? predictDescent(g, 0.1) : null;
+              if (d && d.z > E.HZ + E.FAR.far && d.z < E.PAD.zMax - 0.25) { style = 'loop'; plan = { x: d.x + (rnd() - 0.5) * 0.18, z: d.z }; }
+            }
           }
           p.tx = plan.x + (rnd() - 0.5) * 0.3;
           const dz = plan.z - g.ball.z, near = dz < 0.35 && g.ball.z > 0;
@@ -56,6 +77,6 @@
     };
   }
 
-  const API = { create, predictCross };
+  const API = { create, predictCross, predictDescent };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.R11Bot = API;
 })(this);

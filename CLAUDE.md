@@ -7,7 +7,7 @@
 - `npm test`：跑全部測試（需要 Node.js 18 以上，不用 `npm install`）
 - 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`
 - 看畫面：用瀏覽器打開 `index.html`，不需要伺服器
-- 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）
+- 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）；`index.html?demo=far` 會常常退台對拉
 - 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
 
 ## 檔案分工
@@ -30,6 +30,7 @@
 - 球的旋轉存在 `ball.spinTop`（+1 最強上旋、-1 最強下旋）和 `ball.spinSide`（+1 往 +x 彎）；`ball.spin` 只是給人看的名稱（`none`／`top`／`back`／`side`）。設定旋轉要用 `launch(g, v, { top, side })`，瞄準要把同一組旋轉傳給 `aimVelocity`，彎度才會算進去。
 - 玩家擊球的旋轉看兩件事：擊球瞬間拍子的速度，和擊球前 `PAD_HIST` 秒的揮拍路徑（`pad.hist`，`swingPath()` 算出引拍長度 `back` 和橫移 `lat`）。擊球範圍是 `pReach`，再外面 `SPINFX.edgeW` 那一圈算擦邊（`type: 'edge'`）。球偏離拍子中心（`off`）代表打在球的側面，會照 `SPINFX.contactSide` 帶出側旋：球偏右往右彎、偏左往左彎。
 - 玩家是一個拿著球拍的人：`pad.body`（`x`、`z`、`hand: 'fh' | 'bh'`）由 `engine.js` 的 `updateBody` 每幀跟著球拍更新（參數在 `BODY`），hit 事件帶 `hand`。姿勢（轉腰、手臂、腳步）只在 `index.html` 的 `playerPose()` 算，不影響物理。連線對戰的加入者不跑 `update`，要自己呼叫 `E.updateBody`。
+- 退台：玩家最遠可以到 `PAD.zMax`（端線後約 2.5 公尺），發球時最遠 `PAD.serveZ`；拍子最多在身體後面 `BODY.behind`，所以退台要等腳步。離桌越遠回球飛得越久（`FAR.tfPerM`），退台時扣殺變全力拉、放短變削球；退台後最佳擊球點改成球落回桌面高度附近。R-11 收到兇的拉球（`FAR.pushTop`、`FAR.pushSpd`）會退到 `ROB.zFar` 對拉，玩家退台時它多放短（`FAR.dropAdd`）。`index.html` 的鏡頭會跟著玩家往後（`followCamera`），滑鼠換算位置要用沒往後退的鏡頭（`camBase`）。
 - 擊球時機用 `timingOf(g, ball)` 算：球彈起後快到最高點（最高點前 `SPINFX.sweetLead` 秒）是最佳擊球點，前後 `DIFFS.perfect` 秒內打到是完美（hit 事件的 `perfect`、`timing`）。`g.sweet` 是預測的最佳擊球點，只要設定 `g.hint` 的地方都要一起設。球種名稱（平擊、拉球、側拐、擋球…）在 `index.html` 的 `shotName()`。
 - 落台照真實的摩擦算：上旋加速、下旋減速，增減的速度 = `SPINFX.fricTop`／`fricBack` × 旋轉強度 × (1 + e) × 落台時往下的速度，順著球前進的方向。沒有旋轉的球才用 `SPIN.none.kh`。
 - 連線對戰：建立房間的「房主」跑引擎（`mode: 'pvp'`），自己是 `'p'`，加入的人是 `'r'`（`pad2`）。加入的人不跑 `update`，只套用房主每幀送來的快照（`online.js` 的 `applySnapshot`：x、z 變號，`'p'`、`'r'` 對調），所以在他的畫面上自己也是近端的 `'p'`。
