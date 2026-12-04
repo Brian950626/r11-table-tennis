@@ -30,6 +30,11 @@
   const SUB = 1 / 500;
   const PAD = { xMin: -1.05, xMax: 1.05, zMin: 0.9, zMax: 2.05, restZ: 1.62 };
   const ROB = { zRest: -1.62, zDeep: -1.85, xMax: 1.0 };
+  // 拿球拍的人（玩家，雙人模式也包括玩家 2）。都在自己的視角算：x 朝自己右手邊，z 朝自己背後。
+  //   身體站在球拍後面 back 公尺，左右跟著球拍走一部分（follow、shift），所以不會整個人跟著拍子跑；
+  //   移動有速度上限（speed）和反應時間（lagX、lagZ），揮拍時身體幾乎不動。
+  //   球拍在身體右邊用正手（'fh'），偏到左邊用反手（'bh'）；fhAt／bhAt 是換手的門檻（有緩衝，不會一直切換）。
+  const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 3.4, lagX: 0.16, lagZ: 0.4, fhAt: 0.06, bhAt: -0.06 };
 
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
@@ -213,10 +218,10 @@
       phase: 'serveWait', timer: 0, hitter: 'p',
       serveOwn: false, recvBounced: false, netTouched: false, netHit: false,
       ball: { x: 0, y: 0.12, z: PAD.restZ, vx: 0, vy: 0, vz: 0, spin: 'none', spinTop: 0, spinSide: 0 },
-      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0 },
+      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1) },
       robot: { x: 0, y: 0.2, z: ROB.zRest, plan: null, react: 0, noise: 0, lock: false, swing: 0, mood: 'idle', moodT: 0, tossHand: 0 },
       // 雙人模式玩家 2 的球拍：世界座標，在遠端（z < 0），可動範圍是 PAD 前後翻過來
-      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0 },
+      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1) },
       rallyHits: 0, longest: 0, smashWins: 0, totalHits: { p: 0, r: 0 }, perfects: { p: 0, r: 0 }, lastPerfect: false,
       aim: { x: 0, z: -0.8 }, serveData: null, lastShot: { p: 'drive', r: 'drive' },
       hint: null, winner: null, events: [], time: 0,
@@ -485,7 +490,7 @@
     g.lastPerfect = perfect;
     g.hitter = who; g.lastShot[who] = type; g.totalHits[who]++; p.swing = 1;
     launch(g, v, w);
-    g.events.push({ kind: 'hit', who, type, x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide, edge, timing: tm.grade, perfect });
+    g.events.push({ kind: 'hit', who, type, hand: p.body ? p.body.hand : 'fh', x: b.x, speed: Math.hypot(v.vx, v.vz), spin: b.spin, spinTop: b.spinTop, spinSide: b.spinSide, edge, timing: tm.grade, perfect });
     if (g.mode === 'pvp') { g.hint = predictBounce(g, otherSide(who)); g.sweet = predictSweet(g, otherSide(who)); }
     else planRobot(g);
   }
@@ -638,6 +643,31 @@
     moveRobot(g, h);
   }
 
+  // ---------- the person holding the paddle ----------
+  // s = 1：近端（玩家、玩家 1）；s = -1：遠端（雙人模式的玩家 2）
+  function newBody(s) { return { x: 0, z: s * (PAD.restZ + BODY.back), vx: 0, vz: 0, hand: 'fh', s }; }
+  // 身體每幀跟著球拍走；連線對戰的加入者不跑 update，也要自己呼叫這個（球拍位置是自己手指決定的）
+  function updateBody(p, dt) {
+    const b = p.body || (p.body = newBody(p.z < 0 ? -1 : 1)), s = b.s;
+    const px = s * p.x, pz = s * p.z;
+    let bx = s * b.x, bz = s * b.z, vx = s * b.vx, vz = s * b.vz;
+    const tx = px * BODY.follow + BODY.shift, tz = Math.max(pz + BODY.back, HZ + 0.3);
+    // 想去的速度：離目標越遠越快，但不超過 speed；實際速度慢慢追上（腳步有慣性）
+    const wx = clamp((tx - bx) / BODY.lagX, -BODY.speed, BODY.speed), wz = clamp((tz - bz) / BODY.lagZ, -BODY.speed * 0.7, BODY.speed * 0.7);
+    const a = 1 - Math.exp(-dt * 14);
+    vx += (wx - vx) * a; vz += (wz - vz) * a;
+    bx += vx * dt; bz += vz * dt;
+    // 球拍不能離身體太遠（手臂長度）：拍子跑太遠時身體被拉過去
+    const reach = 0.78;
+    if (px - bx > reach) bx = px - reach; else if (bx - px > reach * 0.7) bx = px + reach * 0.7;
+    if (bz - pz > 0.95) bz = pz + 0.95;
+    const rel = px - bx;
+    if (b.hand === 'fh' && rel < BODY.bhAt) b.hand = 'bh';
+    else if (b.hand === 'bh' && rel > BODY.fhAt) b.hand = 'fh';
+    b.x = s * bx; b.z = s * bz; b.vx = s * vx; b.vz = s * vz;
+    return b;
+  }
+
   // paddle follows its target (tx, tz); its smoothed velocity decides the shot
   function movePad(p, dt, zLo, zHi) {
     if (!p.lock) {
@@ -662,8 +692,8 @@
     dt = Math.min(dt, 0.05);
     g.time += dt;
     const p = g.pad, b = g.ball, pvp = g.mode === 'pvp';
-    movePad(p, dt, PAD.zMin, PAD.zMax); trackPad(p, g.time);
-    if (pvp) { movePad(g.pad2, dt, -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); }
+    movePad(p, dt, PAD.zMin, PAD.zMax); trackPad(p, g.time); updateBody(p, dt);
+    if (pvp) { movePad(g.pad2, dt, -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
     g.robot.swing = Math.max(0, g.robot.swing - dt * 5);
     if (g.robot.moodT > 0) { g.robot.moodT -= dt; if (g.robot.moodT <= 0) g.robot.mood = 'idle'; }
     if (g.phase === 'over') return;
@@ -677,6 +707,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, timingOf, spinAccel, receiveKick, movePad, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);

@@ -503,9 +503,10 @@ button { font: inherit; color: inherit; }
     if (pvp) { fitTopCamera(); return; }
     cam.rot = false; cam.x = 0;
     const t = clamp((H / W - 0.85) / (1.9 - 0.85), 0, 1);
-    cam.y = 1.3 + (2.5 - 1.3) * t; cam.z = 3.55 + (3.0 - 3.55) * t; cam.pitch = ((20 + 12 * t) * Math.PI) / 180;
+    // behind and above the player, high enough that the player's body sits below the table instead of covering it
+    cam.y = 2.1 + (2.9 - 2.1) * t; cam.z = 5.2 + (4.9 - 5.2) * t; cam.pitch = ((22 + 10 * t) * Math.PI) / 180;
     sp = Math.sin(cam.pitch); cp = Math.cos(cam.pitch);
-    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9]];
+    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [-0.95, FLOOR, 2.3], [0.95, FLOOR, 2.3], [-0.8, 0.75, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9]];
     let maxX = 0, tmin = Infinity, tmax = -Infinity;
     for (const [x, y, z] of pts) {
       const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = -dy * sp - dz * cp, u = dy * cp - dz * sp;
@@ -727,6 +728,155 @@ button { font: inherit; color: inherit; }
     drawPaddle(r.x, r.y, r.z, r.swing, false, -side);
   }
 
+  // ---------------- the player: a person holding the paddle ----------------
+  // 3D 骨架（公尺，跟 engine.js 同一套座標）投影到畫面上畫。身體位置和正反手來自 engine.js 的 pad.body，
+  // 這裡只決定姿勢：重心、轉腰、手臂（兩節關節反推）、腳步（腳踩穩了才換腳，不會在地上滑）。
+  // 骨架先在「自己的視角」算（X 朝自己右手邊、Z 朝自己背後、臉朝 -Z），最後才轉成世界座標。
+  const PL = { shirt: '#f2a93b', shirtDark: '#c98226', shorts: '#232a52', shortsDark: '#171c3a', skin: '#efc39d', skinDark: '#cf9d78', hair: '#2b1d16', shoe: '#f4f5f8', sole: '#8a8fa6', wood: '#c99357', red: '#d7263d', black: '#1b1b22' };
+  const v3 = (x, y, z) => ({ x, y, z });
+  const vadd = (a, b, k) => v3(a.x + b.x * (k === undefined ? 1 : k), a.y + b.y * (k === undefined ? 1 : k), a.z + b.z * (k === undefined ? 1 : k));
+  const vsub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+  const vlen = (a) => Math.hypot(a.x, a.y, a.z);
+  const vnorm = (a) => { const l = vlen(a) || 1; return v3(a.x / l, a.y / l, a.z / l); };
+  const vdot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const vlerp = (a, b, t) => v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+  // 兩節骨頭（大腿＋小腿、上臂＋前臂）從根部 A 伸到目標 T，中間的關節往 pole 方向彎；搆不到時伸直
+  function ik(A, T, l1, l2, pole) {
+    let d = vsub(T, A), L = vlen(d);
+    const maxL = (l1 + l2) * 0.998;
+    if (L > maxL) { T = vadd(A, vnorm(d), maxL); d = vsub(T, A); L = maxL; }
+    L = Math.max(L, Math.abs(l1 - l2) + 0.01);
+    const u = vnorm(d), pp = vnorm(vsub(pole, v3(u.x * vdot(pole, u), u.y * vdot(pole, u), u.z * vdot(pole, u))));
+    const a = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    return { J: vadd(vadd(A, u, a), pp, h), T };
+  }
+  const feetOf = new WeakMap(); // 每個人兩隻腳踩在哪裡（世界座標），換腳時記下起點和開始時間
+  function playerPose(p, now) {
+    const b = p.body, s = b.s, fh = b.hand === 'fh';
+    const toW = (q) => v3(b.x + s * q.x, q.y, b.z + s * q.z); // 自己的視角 → 世界座標
+    const loc = (x, y, z) => v3(s * (x - b.x), y, s * (z - b.z)); // 世界座標 → 自己的視角
+    const P = loc(p.x, p.y, p.z);
+    // 揮拍後的收拍：擊球後 0.2 秒內拍子繼續往前上方走再回來（正手收到額頭前、反手收到右肩前）
+    const q = p.swing > 0 ? 1 - p.swing : 0, fol = reduced ? 0 : 4 * q * (1 - q);
+    const Pv = vadd(P, fh ? v3(-0.32, 0.42, -0.12) : v3(0.3, 0.3, -0.18), fol);
+    // 轉腰：正手引拍（拍子往後、往右）時身體往右轉，反手引拍往左轉；收拍時轉回去
+    const back = P.z + 0.34;
+    let yaw = fh ? clamp(back * 2.1 + (P.x - 0.42) * 0.6, -0.45, 0.95) - 0.75 * fol : clamp(-back * 1.3, -0.55, 0.3) + 0.45 * fol;
+    if (reduced) yaw *= 0.6;
+    const crouch = 0.05 + 0.06 * clamp((0.25 - P.y) / 0.35, 0, 1); // 球低的時候蹲低
+    const hipY = FLOOR + 0.76 - crouch, lean = 0.36 + crouch * 1.2;
+    const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw));
+    const py = yaw * 0.45, rightH = v3(Math.cos(py), 0, Math.sin(py));
+    const up = v3(0, 1, 0);
+    const hip = v3(clamp(P.x * 0.06, -0.04, 0.05), hipY, 0);
+    const sc = vadd(vadd(hip, up, 0.5 * Math.cos(lean)), fwd, 0.5 * Math.sin(lean));
+    sc.x += clamp((P.x - (fh ? 0.45 : -0.05)) * 0.12, -0.06, 0.08); // 拍子搆遠時上身往那邊傾
+    const shR = vadd(sc, right, 0.19), shL = vadd(sc, right, -0.19);
+    const neck = vadd(sc, up, 0.07), head = vadd(vadd(neck, up, 0.12), fwd, 0.05);
+    // 持拍手：握在拍柄上，拍面中心在 Pv；手臂兩節反推出手肘
+    const hand0 = vadd(Pv, vnorm(vsub(shR, Pv)), 0.13);
+    const armR = ik(shR, hand0, 0.29, 0.27, fh ? v3(0.55, -0.75, 0.35) : v3(0.75, -0.15, -0.6));
+    const handR = armR.T, blade = vadd(handR, vnorm(vsub(Pv, handR)), 0.13);
+    // 另一隻手：平衡用，放在身體左前方；自己發球時拿著球
+    let freeT;
+    const serving = game.server === (s > 0 ? 'p' : 'r') && (game.phase === 'serveWait' || game.phase === 'toss');
+    if (serving) { const B = loc(game.ball.x, game.ball.y, game.ball.z); freeT = v3(B.x, Math.min(B.y, shL.y + 0.25), B.z); }
+    else freeT = vadd(vadd(vadd(shL, fwd, fh ? 0.3 : 0.22), up, fh ? -0.2 : -0.3), right, fh ? 0.02 - 0.12 * fol : -0.08);
+    const armL = ik(shL, freeT, 0.29, 0.27, v3(-0.7, -0.6, 0.3));
+    // 腳：正手時右腳在後面一點；身體移太遠，腳才踩一步過去（不會在地上滑）
+    const homeL = toW(v3(-0.36, FLOOR, fh ? -0.06 : 0)), homeR = toW(v3(0.36, FLOOR, fh ? 0.14 : 0.02));
+    let F = feetOf.get(p);
+    if (!F) { F = { L: { x: homeL.x, z: homeL.z, fx: homeL.x, fz: homeL.z, t0: -1 }, R: { x: homeR.x, z: homeR.z, fx: homeR.x, fz: homeR.z, t0: -1 } }; feetOf.set(p, F); }
+    const STEP = 0.13;
+    for (const [k, home, other] of [['L', homeL, 'R'], ['R', homeR, 'L']]) {
+      const f = F[k], busy = F[other].t0 >= 0 && now - F[other].t0 < STEP * 1000;
+      if (f.t0 >= 0 && now - f.t0 >= STEP * 1000) { f.t0 = -1; f.x = f.tx; f.z = f.tz; }
+      if (f.t0 < 0 && !busy && Math.hypot(home.x - f.x, home.z - f.z) > 0.15) { f.fx = f.x; f.fz = f.z; f.tx = home.x; f.tz = home.z; f.t0 = now; }
+    }
+    const footAt = (f) => {
+      if (f.t0 < 0) return v3(f.x, FLOOR, f.z);
+      const t = clamp((now - f.t0) / (STEP * 1000), 0, 1), e = t * t * (3 - 2 * t);
+      return v3(f.fx + (f.tx - f.fx) * e, FLOOR + (reduced ? 0 : 0.07 * Math.sin(Math.PI * t)), f.fz + (f.tz - f.fz) * e);
+    };
+    const fL = footAt(F.L), fR = footAt(F.R);
+    const hipLw = toW(vadd(hip, rightH, -0.1)), hipRw = toW(vadd(hip, rightH, 0.1));
+    const ankL = v3(fL.x, fL.y + 0.07, fL.z), ankR = v3(fR.x, fR.y + 0.07, fR.z);
+    const kneePole = (sideK) => v3(s * 0.6 * sideK, 0.1, -s); // 膝蓋往前、往外開
+    const legL = ik(hipLw, ankL, 0.44, 0.43, kneePole(-1)), legR = ik(hipRw, ankR, 0.44, 0.43, kneePole(1));
+    return {
+      s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
+      elR: toW(armR.J), handR: toW(handR), elL: toW(armL.J), handL: toW(armL.T), blade: toW(blade),
+      kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T, fwd: v3(s * fwd.x, 0, s * fwd.z),
+    };
+  }
+  // 粗線段（四肢）：寬度是公尺，照遠近換成像素
+  function limb(a, b, w, col) {
+    const A = proj(a.x, a.y, a.z), B = proj(b.x, b.y, b.z);
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.5, w * (A.s + B.s) / 2); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+  }
+  function dotAt(a, r, col) { const A = proj(a.x, a.y, a.z); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(A.x, A.y, Math.max(1, r * A.s), 0, Math.PI * 2); ctx.fill(); }
+  function poly(pts, col) {
+    ctx.beginPath();
+    pts.forEach((q, i) => { const A = proj(q.x, q.y, q.z); if (i) ctx.lineTo(A.x, A.y); else ctx.moveTo(A.x, A.y); });
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  }
+  const camDist = (q) => Math.hypot(q.x - cam.x, q.y - cam.y, q.z - cam.z);
+  function drawPlayer(p, now) {
+    const K = playerPose(p, now);
+    // 影子
+    groundEllipse(ctx, K.hip.x, FLOOR + 0.002, K.hip.z + 0.05, 0.34); ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fill();
+    const parts = [];
+    const add = (at, d) => parts.push({ d: camDist(at), f: d });
+    for (const [hp, kn, an, side] of [[K.hipL, K.kneeL, K.ankL, -1], [K.hipR, K.kneeR, K.ankR, 1]]) {
+      add(kn, () => {
+        const mid = vlerp(hp, kn, 0.55);
+        limb(kn, an, 0.11, PL.skin); limb(mid, kn, 0.13, PL.skin);
+        limb(vlerp(an, kn, 0.18), an, 0.11, '#ffffff'); // 襪子
+        const toe = vadd(an, K.fwd, 0.12), heel = vadd(an, K.fwd, -0.04);
+        limb(v3(heel.x, FLOOR + 0.03, heel.z), v3(toe.x, FLOOR + 0.03, toe.z), 0.095, PL.shoe);
+        limb(hp, mid, 0.155, side < 0 ? PL.shortsDark : PL.shorts); // 褲管
+      });
+    }
+    add(K.neck, () => {
+      // 上衣：肩膀到腰的四邊形，背光那一側暗一點
+      const wL = vadd(K.hipL, vsub(K.hipL, K.hip), 0.5), wR = vadd(K.hipR, vsub(K.hipR, K.hip), 0.5);
+      poly([vadd(K.hipL, v3(0, -0.1, 0)), vadd(K.hipR, v3(0, -0.1, 0)), wR, wL], PL.shorts);
+      poly([K.shL, K.shR, wR, wL], PL.shirt);
+      poly([K.shL, vlerp(K.shL, K.shR, 0.28), vlerp(wL, wR, 0.3), wL], PL.shirtDark);
+      dotAt(K.shL, 0.06, PL.shirtDark); dotAt(K.shR, 0.06, PL.shirt);
+      limb(K.neck, vlerp(K.neck, K.head, 0.4), 0.075, PL.skinDark);
+      // 頭：從背後看大多是頭髮，看得到一點耳朵
+      dotAt(K.head, 0.108, PL.skin);
+      const hb = vadd(vadd(K.head, K.fwd, -0.02), v3(0, 0.012, 0));
+      dotAt(hb, 0.104, PL.hair);
+    });
+    for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
+      add(el, () => {
+        limb(sh, vlerp(sh, el, 0.45), 0.1, main ? PL.shirt : PL.shirtDark); // 袖子
+        limb(vlerp(sh, el, 0.4), el, 0.078, PL.skin);
+        limb(el, hd, 0.066, PL.skin);
+        dotAt(hd, 0.04, PL.skin);
+        if (main) drawBlade(K, hd);
+      });
+    }
+    parts.sort((a, b) => b.d - a.d);
+    for (const it of parts) it.f();
+  }
+  // 球拍：拍柄從手伸到拍面；從背後看，正手看到的是反手那面（黑），反手看到正手那面（紅）
+  function drawBlade(K, hd) {
+    const A = proj(hd.x, hd.y, hd.z), B = proj(K.blade.x, K.blade.y, K.blade.z);
+    const neck = vlerp(hd, K.blade, 0.42), N = proj(neck.x, neck.y, neck.z);
+    ctx.strokeStyle = PL.wood; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, 0.03 * A.s);
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(N.x, N.y); ctx.stroke();
+    const ang = Math.atan2(B.y - A.y, B.x - A.x), r = 0.08 * B.s;
+    ctx.save(); ctx.translate(B.x, B.y); ctx.rotate(ang);
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = K.fh ? PL.black : PL.red; ctx.fill();
+    ctx.lineWidth = Math.max(1.5, 0.012 * B.s); ctx.strokeStyle = K.fh ? PL.red : '#5c2a17'; ctx.stroke();
+    ctx.restore();
+  }
+
   // ---------------- ball, shadow, hints, effects ----------------
   const trail = [], fx = [];
   let shake = 0, netFlash = 0;
@@ -909,9 +1059,9 @@ button { font: inherit; color: inherit; }
       { z: game.ball.y, d: drawBall },
     ] : [
       { z: game.robot.z, d: drawRobotArm },
-      { z: game.ball.z + 0.001, d: drawBall },
+      { z: game.ball.z > 0 ? 99 : game.ball.z + 0.001, d: drawBall }, // past the net the ball is drawn over the player so it never disappears
       { z: 0, d: drawNetLayer },
-      { z: game.pad.z, d: () => drawPaddle(game.pad.x, game.pad.y, game.pad.z, game.pad.swing, true, 1) },
+      { z: game.pad.body.z, d: () => drawPlayer(game.pad, now) },
     ];
     items.sort((a, b) => a.z - b.z);
     for (const it of items) it.d(now);
@@ -1716,7 +1866,7 @@ button { font: inherit; color: inherit; }
   }
   // joiner, every frame: our paddle answers the finger at once; the ball keeps flying until the next snapshot
   function joinerStep(dt) {
-    E.movePad(game.pad, dt, PAD.zMin, PAD.zMax);
+    E.movePad(game.pad, dt, PAD.zMin, PAD.zMax); E.updateBody(game.pad, dt);
     if (net.fresh) net.fresh = false; else ON.extrapolate(E, game, dt);
     const r = game.robot;
     if (r.moodT > 0) { r.moodT -= dt; if (r.moodT <= 0) r.mood = 'idle'; }
@@ -1798,6 +1948,7 @@ button { font: inherit; color: inherit; }
     } else if (!running) {
       game.robot.x = Math.sin(now / 1600) * 0.25; game.robot.y = 0.22 + Math.sin(now / 700) * 0.03;
       game.pad.x += (input.tx - game.pad.x) * 0.2; game.pad.z += (input.tz - game.pad.z) * 0.2;
+      E.updateBody(game.pad, dt);
     }
     if (net.role === 'host') hostSend();
     render(now, dt);
