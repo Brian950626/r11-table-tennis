@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 1; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
+  const VERSION = 2; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
   const ROOM_PREFIX = 'r11tt-'; // PeerJS 公開伺服器上的 ID 是大家共用的，加前綴避免撞到別人
   const PHASES = ['serveWait', 'toss', 'serve', 'rally', 'dead', 'break', 'over'];
 
@@ -46,7 +46,7 @@
 
   // 事件只留認得的種類和欄位（資料是從另一台裝置來的，不能直接相信）
   const EVENT_FIELDS = {
-    hit: ['who', 'type', 'x', 'speed', 'spinTop', 'spinSide', 'edge', 'timing', 'perfect'],
+    hit: ['who', 'type', 'hand', 'x', 'speed', 'spinTop', 'spinSide', 'edge', 'timing', 'perfect'],
     bounce: ['x', 'z', 'speed'], net: [], netcord: ['live'], floor: ['speed'], toss: ['who'], let: [],
     point: ['winner', 'reason', 'hitter', 'rally', 'shot', 'over', 'gameOver', 'games', 'gameNo'],
     serveReady: ['server', 'deuce', 'gamePoint', 'initial'],
@@ -64,6 +64,7 @@
       if (v === undefined || v === null) continue;
       if (SIDE_FIELDS.includes(k)) { if (side(v)) out[k] = v; }
       else if (PAIR_FIELDS.includes(k)) { if (v && typeof v === 'object') out[k] = { p: num(v.p) | 0, r: num(v.r) | 0 }; }
+      else if (k === 'hand') { if (v === 'fh' || v === 'bh') out[k] = v; }
       else if (TEXT_FIELDS.includes(k)) { if (typeof v === 'string' && /^[a-zA-Z]{1,16}$/.test(v)) out[k] = v; }
       else if (typeof v === 'boolean') out[k] = v;
       else if (typeof v === 'number' && isFinite(v)) out[k] = v;

@@ -756,14 +756,18 @@ button { font: inherit; color: inherit; }
     const toW = (q) => v3(b.x + s * q.x, q.y, b.z + s * q.z); // 自己的視角 → 世界座標
     const loc = (x, y, z) => v3(s * (x - b.x), y, s * (z - b.z)); // 世界座標 → 自己的視角
     const P = loc(p.x, p.y, p.z);
-    // 揮拍後的收拍：擊球後 0.2 秒內拍子繼續往前上方走再回來（正手收到額頭前、反手收到右肩前）
-    const q = p.swing > 0 ? 1 - p.swing : 0, fol = reduced ? 0 : 4 * q * (1 - q);
-    const Pv = vadd(P, fh ? v3(-0.32, 0.42, -0.12) : v3(0.3, 0.3, -0.18), fol);
+    // 拉球的路徑：拍子往後拉（引拍）時往下沉到膝蓋高度，往前揮時一路往上，碰到球的地方就是引擎裡拍子的位置。
+    //   正手：引到右後下方；反手：引到肚子前、左腰旁邊，動作比較小
+    const back = P.z + 0.34, bk = clamp((P.z + 0.33) / 0.25, 0, 1);
+    // 揮拍後的收拍：擊球後拍子很快往前上方送出去，再慢慢回到準備位置（正手收到額頭前、反手收到右肩前）
+    const q = p.swing > 0 ? 1 - p.swing : 0;
+    const fol = reduced ? 0 : q <= 0 ? 0 : q < 0.4 ? Math.sin((q / 0.4) * Math.PI / 2) : Math.cos(((q - 0.4) / 0.6) * Math.PI / 2);
+    const Pv = vadd(vadd(P, fh ? v3(0.12, -0.34, 0.08) : v3(-0.12, -0.15, 0.05), bk), fh ? v3(-0.38, 0.48, -0.12) : v3(0.32, 0.34, -0.2), fol);
     // 轉腰：正手引拍（拍子往後、往右）時身體往右轉，反手引拍往左轉；收拍時轉回去
-    const back = P.z + 0.34;
     let yaw = fh ? clamp(back * 2.1 + (P.x - 0.42) * 0.6, -0.45, 0.95) - 0.75 * fol : clamp(-back * 1.3, -0.55, 0.3) + 0.45 * fol;
     if (reduced) yaw *= 0.6;
-    const crouch = 0.05 + 0.06 * clamp((0.25 - P.y) / 0.35, 0, 1); // 球低的時候蹲低
+    // 球低的時候蹲低；引拍時重心再壓低，收拍時站起來一點
+    const crouch = 0.05 + 0.06 * clamp((0.25 - P.y) / 0.35, 0, 1) + (fh ? 0.07 : 0.04) * bk - 0.03 * fol;
     const hipY = FLOOR + 0.76 - crouch, lean = 0.36 + crouch * 1.2;
     const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw));
     const py = yaw * 0.45, rightH = v3(Math.cos(py), 0, Math.sin(py));
@@ -781,7 +785,7 @@ button { font: inherit; color: inherit; }
     let freeT;
     const serving = game.server === (s > 0 ? 'p' : 'r') && (game.phase === 'serveWait' || game.phase === 'toss');
     if (serving) { const B = loc(game.ball.x, game.ball.y, game.ball.z); freeT = v3(B.x, Math.min(B.y, shL.y + 0.25), B.z); }
-    else freeT = vadd(vadd(vadd(shL, fwd, fh ? 0.3 : 0.22), up, fh ? -0.2 : -0.3), right, fh ? 0.02 - 0.12 * fol : -0.08);
+    else freeT = vadd(vadd(vadd(shL, fwd, (fh ? 0.26 : 0.2) - 0.12 * fol), up, fh ? -0.34 : -0.4), right, fh ? 0.02 - 0.1 * fol : -0.1); // 收拍時往後帶，幫忙轉身
     const armL = ik(shL, freeT, 0.29, 0.27, v3(-0.7, -0.6, 0.3));
     // 腳：正手時右腳在後面一點；身體移太遠，腳才踩一步過去（不會在地上滑）
     const homeL = toW(v3(-0.36, FLOOR, fh ? -0.06 : 0)), homeR = toW(v3(0.36, FLOOR, fh ? 0.14 : 0.02));
@@ -852,13 +856,14 @@ button { font: inherit; color: inherit; }
       dotAt(hb, 0.104, PL.hair);
     });
     for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
-      add(el, () => {
+      // 反手時拍子在身體正前方，從背後看會被身體擋住；玩家一定要看得到自己的拍子，所以持拍手改畫在最上面
+      parts.push({ d: main && !K.fh ? -1 : camDist(el), f: () => {
         limb(sh, vlerp(sh, el, 0.45), 0.1, main ? PL.shirt : PL.shirtDark); // 袖子
         limb(vlerp(sh, el, 0.4), el, 0.078, PL.skin);
         limb(el, hd, 0.066, PL.skin);
         dotAt(hd, 0.04, PL.skin);
         if (main) drawBlade(K, hd);
-      });
+      } });
     }
     parts.sort((a, b) => b.d - a.d);
     for (const it of parts) it.f();
@@ -1228,11 +1233,17 @@ button { font: inherit; color: inherit; }
       el.setAttribute('aria-label', `${nameOf(s)} 贏 ${m.games[s]} 局`);
     }
   }
-  // 球種名稱：帶明顯側旋的拉球叫側拐、削球叫側削、平擊叫側旋
+  // 球種名稱：帶明顯側旋的拉球叫側拐、削球叫側削、平擊叫側旋。
+  // 人打的球知道是正手還是反手（e.hand），名稱照真的桌球叫法：正手拉、反手拉、正手攻、反手撥…
   const SHOT = { drive: '平擊', loop: '拉球', chop: '削球', drop: '放短', smash: '扣殺', block: '擋球' };
+  const HAND_SHOT = {
+    fh: { drive: '正手攻', loop: '正手拉', chop: '正手削', drop: '正手擺短', smash: '正手扣殺', block: '正手擋' },
+    bh: { drive: '反手撥', loop: '反手拉', chop: '反手削', drop: '反手擺短', smash: '反手彈擊', block: '反手擋' },
+  };
   function shotName(e) {
     const side = Math.abs(e.spinSide || 0) >= 0.3;
-    if (side && e.type === 'loop') return '側拐';
+    if (side && e.type === 'loop') return e.hand === 'bh' ? '反手側拐' : '側拐';
+    if (!side && HAND_SHOT[e.hand] && HAND_SHOT[e.hand][e.type]) return HAND_SHOT[e.hand][e.type];
     if (side && e.type === 'chop') return '側削';
     if (side && e.type === 'drive') return '側旋';
     return SHOT[e.type] || '';

@@ -25,6 +25,7 @@
     smashTop: 1, // 扣殺帶的上旋
     loopBack: 0.12, // 擊球前從拍子拉到最後面的位置往前揮超過這個距離（公尺），就算引拍拉球
     edgeW: 0.045, // 擊球範圍外面再一圈（公尺）也算打到，但是打在拍子邊緣（擦邊）
+    bhTop: 0.85, bhTempo: 0.96, // 反手：動作小、出手快（飛行時間乘 bhTempo），拉球的上旋比正手弱（乘 bhTop）
   };
   const PAD_HIST = 0.4; // 記住拍子最近幾秒的路徑，用來判斷引拍
   const SUB = 1 / 500;
@@ -453,6 +454,8 @@
       const ang = Math.atan2(sw.lat, sw.back); // 0：直直往前拉；接近 ±90°：幾乎是橫著拉
       type = 'loop'; top = Math.max(top, k * Math.cos(ang)); loopSide = 0.9 * k * Math.sin(ang);
     }
+    // 反手（球拍在身體左邊）：拍子在身前揮，動作小、出手快，但拉不出正手那麼強的上旋
+    if (p.body && p.body.hand === 'bh') { Tf *= SPINFX.bhTempo; if (type === 'loop') { top *= SPINFX.bhTop; loopSide *= SPINFX.bhTop; } }
     // 左右揮：側旋，球往揮的方向彎（落點照舊，彎度算在瞄準裡），揮得越快側旋越強。
     // 往自己右手邊揮是右側旋、往左揮是左側旋；平著橫揮會帶一點上旋，往後拉著橫揮則是側下旋
     const swipe = Math.sign(side) * clamp((Math.abs(side) - 0.8) / 1.4, 0, 1);
