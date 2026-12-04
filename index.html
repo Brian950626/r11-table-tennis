@@ -508,7 +508,7 @@ button { font: inherit; color: inherit; }
     // behind and above the player, high enough that the player's body sits below the table instead of covering it
     cam.y = 2.1 + (2.9 - 2.1) * t; cam.z = 5.2 + (4.9 - 5.2) * t; cam.pitch = ((22 + 10 * t) * Math.PI) / 180;
     sp = Math.sin(cam.pitch); cp = Math.cos(cam.pitch);
-    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [-0.95, FLOOR, 2.3], [0.95, FLOOR, 2.3], [-0.8, 0.75, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9]];
+    const pts = [[-HX, 0, -HZ], [HX, 0, -HZ], [-HX, 0, HZ], [HX, 0, HZ], [-0.85, 0.04, 2.0], [0.85, 0.04, 2.0], [-0.95, FLOOR, 2.3], [0.95, FLOOR, 2.3], [-0.8, 0.75, 2.0], [0, 1.0, -2.0], [-0.85, 0.6, -1.9], [0.85, 0.6, -1.9], [-1.2, 0.2, 1.7], [1.2, 0.2, 1.7]]; // 最後兩點：拍子追大角度球時也要在畫面裡
     let maxX = 0, tmin = Infinity, tmax = -Infinity;
     for (const [x, y, z] of pts) {
       const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z, d = -dy * sp - dz * cp, u = dy * cp - dz * sp;
@@ -659,8 +659,10 @@ button { font: inherit; color: inherit; }
   }
 
   // 地板、圍板、球桌的影子（鏡頭往後退時要重畫）
+  // 遠景、地板、光束合成一張圖（每幀少貼兩張全螢幕的圖，也不用每幀做「濾色」混合，手機比較順）
   function buildArenaCgi() {
     const c = layerCtx(layers.bg);
+    c.drawImage(layers.back, 0, 0, W, H);
     // 地板：遠處暗、近處被燈照亮的暖色運動地墊
     const zn = cam.z - 0.6; // 地板只畫到鏡頭前面，再近投影會翻過來
     const fFar = proj(0, FLOOR, -4.4), fNear = proj(0, FLOOR, zn);
@@ -702,6 +704,7 @@ button { font: inherit; color: inherit; }
       quad(c, proj(-HX - e, FLOOR, -HZ - e), proj(HX + e, FLOOR, -HZ - e), proj(HX + e, FLOOR, HZ + e), proj(-HX - e, FLOOR, HZ + e));
       c.fillStyle = `rgba(0,0,0,${0.16 - k * 0.025})`; c.fill();
     }
+    c.globalCompositeOperation = 'screen'; c.drawImage(layers.beams, 0, 0, W, H); c.globalCompositeOperation = 'source-over';
   }
 
   // 球桌：桌面有燈的反光、前緣有厚度、桌腳是金屬
@@ -852,7 +855,7 @@ button { font: inherit; color: inherit; }
     W = Math.max(1, r.width); H = Math.max(1, r.height); dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     builtTop = isLocalPvp();
-    fitCamera(); buildArena(); buildTable(); buildNet(); buildStill();
+    fitCamera(); buildStill(); buildArena(); buildTable(); buildNet(); // 遠景要先畫好，地板那層會把它合進去
   }
   let builtTop = null; // 上次畫好的是俯視（兩人共用一台）還是從身後看；換模式時要整個重畫
   // 遠景、光束、暗角只跟視窗大小有關（雙人俯視時不用）
@@ -867,15 +870,9 @@ button { font: inherit; color: inherit; }
   // 3D 骨架（公尺，跟 engine.js 同一套座標）投影到畫面上畫。身體位置和正反手來自 engine.js 的 pad.body，
   // 這裡只決定姿勢：重心、轉腰、手臂（兩節關節反推）、腳步（腳踩穩了才換腳，不會在地上滑）。
   // 骨架先在「自己的視角」算（X 朝自己右手邊、Z 朝自己背後、臉朝 -Z），最後才轉成世界座標。
-  // 每種材質三階：[邊光（燈從前上方照過來，人是逆光，上緣亮）, 底色, 陰影]
-  const PL = {
-    shirt: ['#ffd99a', '#ee9f36', '#8f5212'], shorts: ['#6a78b8', '#262d5a', '#0e1230'], skin: ['#ffe4c8', '#e6b087', '#93603f'],
-    hair: ['#7a5644', '#2b1d16', '#0c0806'], shoe: ['#ffffff', '#e4e7ef', '#8d94a8'], sock: ['#ffffff', '#eef0f5', '#aeb4c4'],
-    wood: '#c99357', red: '#d7263d', black: '#1b1b22',
-  };
-  const PL2 = Object.assign({}, PL, { // 兩人對打的玩家 2：青綠色上衣、深灰短褲、黑短髮
-    shirt: ['#c4fff4', '#2fc4ab', '#0d5a4d'], shorts: ['#7b8796', '#2c3440', '#10151c'], hair: ['#4b4b58', '#16161c', '#050508'],
-  });
+  // 玩家畫成火柴人：一條深色外框加一條亮色線，再加圓頭和球拍。不用漸層，每幀畫起來很快，動作也看得最清楚
+  const PL = { stick: '#ffb627', ink: 'rgba(12,14,30,0.85)', wood: '#c99357', red: '#d7263d', black: '#1b1b22' };
+  const PL2 = Object.assign({}, PL, { stick: '#3ee6cf' }); // 兩人對打的玩家 2：青綠色
   const v3 = (x, y, z) => ({ x, y, z });
   const vadd = (a, b, k) => v3(a.x + b.x * (k === undefined ? 1 : k), a.y + b.y * (k === undefined ? 1 : k), a.z + b.z * (k === undefined ? 1 : k));
   const vsub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -954,7 +951,7 @@ button { font: inherit; color: inherit; }
     else freeT = vadd(vadd(vadd(shL, fwd, L(0.26, 0.2) - 0.1 * fol), up, L(-0.34, -0.4)), right, L(0.02, -0.1) - 0.08 * fol); // 收拍時往後帶，幫忙轉身
     const armL = ik(shL, freeT, 0.29, 0.27, v3(-0.7, -0.6, 0.3));
     // 腳：正手時右腳在後面一點；身體移太遠，腳才踩一步過去（不會在地上滑）
-    const homeL = toW(v3(-0.36, FLOOR, L(-0.06, 0))), homeR = toW(v3(0.36, FLOOR, L(0.14, 0.02)));
+    const homeL = toW(v3(-0.3, FLOOR, L(-0.06, 0))), homeR = toW(v3(0.3, FLOOR, L(0.14, 0.02)));
     let F = feetOf.get(p);
     if (!F) { F = { L: { x: homeL.x, z: homeL.z, fx: homeL.x, fz: homeL.z, t0: -1 }, R: { x: homeR.x, z: homeR.z, fx: homeR.x, fz: homeR.z, t0: -1 } }; feetOf.set(p, F); }
     // 跑得越快步子越快，而且踩到身體「等一下」會到的地方（移動速度 × 0.12 秒），兩腳輪流；離太遠時兩腳可以同時動
@@ -973,7 +970,7 @@ button { font: inherit; color: inherit; }
     const fL = footAt(F.L), fR = footAt(F.R);
     const hipLw = toW(vadd(hip, rightH, -0.1)), hipRw = toW(vadd(hip, rightH, 0.1));
     const ankL = v3(fL.x, fL.y + 0.07, fL.z), ankR = v3(fR.x, fR.y + 0.07, fR.z);
-    const kneePole = (sideK) => v3(s * 0.6 * sideK, 0.1, -s); // 膝蓋往前、往外開
+    const kneePole = (sideK) => v3(s * 0.3 * sideK, 0.1, -s); // 膝蓋往前、稍微往外開
     const legL = ik(hipLw, ankL, 0.44, 0.43, kneePole(-1)), legR = ik(hipRw, ankR, 0.44, 0.43, kneePole(1));
     return {
       s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
@@ -1006,11 +1003,6 @@ button { font: inherit; color: inherit; }
     } else ctx.fillStyle = col;
     ctx.beginPath(); ctx.arc(A.x, A.y, R, 0, Math.PI * 2); ctx.fill();
   }
-  function poly(pts, col) {
-    ctx.beginPath();
-    pts.forEach((q, i) => { const A = proj(q.x, q.y, q.z); if (i) ctx.lineTo(A.x, A.y); else ctx.moveTo(A.x, A.y); });
-    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
-  }
   const camDist = (q) => Math.hypot(q.x - cam.x, q.y - cam.y, q.z - cam.z);
   // pal：衣服顏色（玩家 1 橘色 PL、玩家 2 青綠色 PL2）；top：兩人共用一台的俯視畫面，球拍另外用 drawPaddleTop 畫（比較大、看得清楚）
   function drawPlayer(p, now, pal, top) {
@@ -1020,54 +1012,27 @@ button { font: inherit; color: inherit; }
     // 所以俯視時把人的高度往拍子的高度壓扁，看起來就像從正上方看下去，手還是握得到拍子
     const fy = (y) => (top ? 0.15 + (y - 0.15) * 0.35 : y);
     if (top) for (const k of Object.keys(K)) if (K[k] && typeof K[k] === 'object' && k !== 'fwd') K[k] = v3(K[k].x, fy(K[k].y), K[k].z);
-    // 腳下的影子：中間濃、外面淡（環境遮蔽）
-    {
-      const C = proj(K.hip.x, fy(FLOOR), K.hip.z + 0.05), ex = Math.abs(proj(K.hip.x + 0.45, fy(FLOOR), K.hip.z + 0.05).x - C.x), ey = Math.abs(proj(K.hip.x, fy(FLOOR), K.hip.z + 0.5).y - C.y);
-      const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      sg.addColorStop(0, 'rgba(0,0,0,0.38)'); sg.addColorStop(0.5, 'rgba(0,0,0,0.16)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.save(); ctx.translate(C.x, C.y); ctx.scale(Math.max(1, ex), Math.max(1, ey)); ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    }
-    const parts = [];
-    const add = (at, d) => parts.push({ d: camDist(at), f: d });
-    for (const [hp, kn, an, side] of [[K.hipL, K.kneeL, K.ankL, -1], [K.hipR, K.kneeR, K.ankR, 1]]) {
-      add(kn, () => {
-        const mid = vlerp(hp, kn, 0.55);
-        limb(kn, an, 0.11, pal.skin); limb(mid, kn, 0.13, pal.skin);
-        limb(vlerp(an, kn, 0.18), an, 0.11, pal.sock); // 襪子
-        const toe = vadd(an, K.fwd, 0.12), heel = vadd(an, K.fwd, -0.04);
-        limb(v3(heel.x, fy(FLOOR + 0.03), heel.z), v3(toe.x, fy(FLOOR + 0.03), toe.z), 0.095, pal.shoe);
-        limb(hp, mid, 0.155, pal.shorts); // 褲管
-      });
-    }
-    add(K.neck, () => {
-      // 上衣：肩膀到腰的四邊形，背光那一側暗一點
-      const wL = vadd(K.hipL, vsub(K.hipL, K.hip), 0.5), wR = vadd(K.hipR, vsub(K.hipR, K.hip), 0.5);
-      poly([vadd(K.hipL, v3(0, -0.1, 0)), vadd(K.hipR, v3(0, -0.1, 0)), wR, wL], pal.shorts[1]);
-      // 上衣：肩膀那一緣被燈照亮，往腰慢慢變暗；離鏡頭近的那一側（背後）再暗一點
-      const S0 = proj(K.neck.x, K.neck.y, K.neck.z), S1 = proj(K.hip.x, K.hip.y, K.hip.z);
-      const tg = ctx.createLinearGradient(S0.x, S0.y, S1.x, S1.y);
-      tg.addColorStop(0, pal.shirt[0]); tg.addColorStop(0.25, pal.shirt[1]); tg.addColorStop(1, pal.shirt[2]);
-      poly([K.shL, K.shR, wR, wL], tg);
-      poly([K.shL, vlerp(K.shL, K.shR, 0.25), vlerp(wL, wR, 0.28), wL], 'rgba(40,20,0,0.22)');
-      limb(K.shL, K.shR, 0.11, pal.shirt); // 肩線：圓的上緣被燈照亮
-      limb(K.neck, vlerp(K.neck, K.head, 0.4), 0.075, pal.skin);
-      // 頭：從背後看大多是頭髮，看得到一點耳朵；頭頂有燈的高光
-      dotAt(K.head, 0.108, pal.skin);
-      const hb = vadd(vadd(K.head, K.fwd, -0.02), v3(0, 0.012, 0));
-      dotAt(hb, 0.104, pal.hair);
-    });
-    for (const [sh, el, hd, main] of [[K.shL, K.elL, K.handL, false], [K.shR, K.elR, K.handR, true]]) {
-      // 反手時拍子在身體正前方，從背後看會被身體擋住；玩家一定要看得到自己的拍子，所以持拍手改畫在最上面
-      parts.push({ d: main && !K.fh ? -1 : camDist(el), f: () => {
-        limb(sh, vlerp(sh, el, 0.45), 0.1, pal.shirt); // 袖子
-        limb(vlerp(sh, el, 0.4), el, 0.078, pal.skin);
-        limb(el, hd, 0.066, pal.skin);
-        dotAt(hd, 0.04, pal.skin);
-        if (main && !top) drawBlade(K, hd);
-      } });
-    }
-    parts.sort((a, b) => b.d - a.d);
-    for (const it of parts) it.f();
+    // 腳下的影子：一個淡淡的橢圓
+    const C = proj(K.hip.x, fy(FLOOR), K.hip.z + 0.05), ex = Math.abs(proj(K.hip.x + 0.3, fy(FLOOR), K.hip.z + 0.05).x - C.x), ey = Math.abs(proj(K.hip.x, fy(FLOOR), K.hip.z + 0.2).y - C.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(C.x, C.y, Math.max(1, ex), Math.max(1, ey), 0, 0, Math.PI * 2); ctx.fill();
+    // 火柴人：脊椎、肩線、骨盆、手腳都是線段；先整個畫一次深色外框，再畫一次亮色，關節接起來是一整隻
+    const toeL = vadd(K.ankL, K.fwd, 0.1), toeR = vadd(K.ankR, K.fwd, 0.1);
+    const lines = [
+      [K.hip, K.neck], [K.shL, K.shR], [K.hipL, K.hipR],
+      [K.hipL, K.kneeL, K.ankL, v3(toeL.x, fy(FLOOR + 0.03), toeL.z)], [K.hipR, K.kneeR, K.ankR, v3(toeR.x, fy(FLOOR + 0.03), toeR.z)],
+      [K.shL, K.elL, K.handL], [K.shR, K.elR, K.handR],
+    ];
+    const H = proj(K.hip.x, K.hip.y, K.hip.z), lw = Math.max(2.5, 0.04 * H.s);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const ln of lines) ln.forEach((q, i) => { const A = proj(q.x, q.y, q.z); if (i) ctx.lineTo(A.x, A.y); else ctx.moveTo(A.x, A.y); });
+    ctx.strokeStyle = pal.ink; ctx.lineWidth = lw + 3; ctx.stroke();
+    ctx.strokeStyle = pal.stick; ctx.lineWidth = lw; ctx.stroke();
+    // 頭：圓形，外框同樣深色
+    const Hd = proj(K.head.x, K.head.y, K.head.z), r = Math.max(4, 0.1 * Hd.s);
+    ctx.beginPath(); ctx.arc(Hd.x, Hd.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = pal.stick; ctx.fill(); ctx.strokeStyle = pal.ink; ctx.lineWidth = 2; ctx.stroke();
+    if (!top) drawBlade(K, K.handR); // 球拍最後畫，玩家一定看得到自己的拍子
   }
   // 球拍：拍柄從手伸到拍面；從背後看，正手看到的是反手那面（黑），反手看到正手那面（紅）
   function drawBlade(K, hd) {
@@ -1327,7 +1292,6 @@ button { font: inherit; color: inherit; }
     if (shake > 0 && !reduced) { ctx.translate((Math.random() - 0.5) * 6 * shake, (Math.random() - 0.5) * 6 * shake); shake = Math.max(0, shake - dt * 4); }
     netFlash = Math.max(0, netFlash - dt * 2.5);
     const cgi = !isLocalPvp();
-    if (cgi) ctx.drawImage(layers.back, 0, 0, W, H);
     ctx.drawImage(layers.bg, 0, 0, W, H);
     if (!isLocalPvp()) { updateOpponent(dt); drawOpponent(now); } // 對手在球桌後面：先畫，桌子會擋住腿
     ctx.drawImage(layers.table, 0, 0, W, H);
@@ -1350,10 +1314,7 @@ button { font: inherit; color: inherit; }
     items.sort((a, b) => a.z - b.z);
     for (const it of items) it.d(now);
     drawFx(dt);
-    if (cgi) {
-      ctx.globalCompositeOperation = 'screen'; ctx.drawImage(layers.beams, 0, 0, W, H); ctx.globalCompositeOperation = 'source-over';
-      ctx.drawImage(layers.post, 0, 0, W, H);
-    }
+    if (cgi) ctx.drawImage(layers.post, 0, 0, W, H); // 暗角、調色、底片顆粒
   }
 
   // ---------------- sound ----------------
@@ -1763,7 +1724,7 @@ button { font: inherit; color: inherit; }
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
-    input.tx += (dx * (PAD.xMax - PAD.xMin)) / (W * 0.72);
+    input.tx += (dx * 2.1) / (W * 0.56); // 手指橫移半個多螢幕寬就是 2.1 公尺，大角度的球也來得及追
     input.tz += (dy * 1.5) / (H * 0.42); // 跟可以退多遠無關，手感固定
     clampInput();
   });

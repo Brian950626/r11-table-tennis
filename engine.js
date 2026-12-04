@@ -30,7 +30,7 @@
   const PAD_HIST = 0.4; // 記住拍子最近幾秒的路徑，用來判斷引拍
   const SUB = 1 / 500;
   // zMax：最遠可以退到端線後面約 2.5 公尺（中遠台）；serveZ：發球時拿球的位置最遠到這裡（再遠第一跳會落不到自己這邊）
-  const PAD = { xMin: -1.05, xMax: 1.05, zMin: 0.9, zMax: 3.9, restZ: 1.62, serveZ: 2.05 };
+  const PAD = { xMin: -1.25, xMax: 1.25, zMin: 0.9, zMax: 3.9, restZ: 1.62, serveZ: 2.05 };
   // zDeep：R-11 平常最遠退到這裡；zFar：被兇的拉球壓著打時，退台最遠退到這裡
   const ROB = { zRest: -1.62, zDeep: -1.85, zFar: -3.3, xMax: 1.0 };
   // 退台：離端線越遠，回球飛得越久、弧線越高（飛行時間乘 1 + tfPerM × 多出來的距離）。
@@ -43,7 +43,7 @@
   //   移動有速度上限（speed）和反應時間（lagX、lagZ），揮拍時身體幾乎不動。
   //   球拍在身體右邊用正手（'fh'），偏到左邊用反手（'bh'）；fhAt／bhAt 是換手的門檻（左右各 12 公分的緩衝，拍子在身體正前方時不會一直切換）。
   //   behind：拍子最多只能在身體後面這麼遠（引拍），所以退台要等腳步跟上，拍子不會比人先跑到後面
-  const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 3.4, lagX: 0.16, lagZ: 0.3, fhAt: 0.12, bhAt: -0.12, behind: 0.15 };
+  const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 4.6, lagX: 0.1, lagZ: 0.2, fhAt: 0.12, bhAt: -0.12, behind: 0.15 };
 
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
@@ -523,8 +523,10 @@
     const errP = d.rErr + d.rErrK * (0.7 * off * off + (inc === 'smash' ? 0.7 : 0) + (inc === 'drop' ? 0.45 : 0) + (g.lastPerfect ? SPINFX.perfectErr : 0)) + d.rSpinErr * spinIn;
     let type = 'drive', v;
     const w = { top: 0, side: 0 };
-    const awayX = () => -Math.sign(p.x || rng() - 0.5) * rand(0.35, 0.62);
     const far = -b.z - HZ > FAR.far, pFar = p.z - HZ > FAR.far;
+    // 大角度：打到玩家站的另一邊。玩家退台時角度收小一點：離得遠，球斜飛到玩家那裡會偏出去太多，連救都救不到
+    const awayX = () => -Math.sign(p.x || rng() - 0.5) * (pFar ? rand(0.3, 0.48) : rand(0.35, 0.62));
+    const sprd = pFar ? d.spread * 0.75 : d.spread;
     if (rng() < errP) {
       const m = rng();
       type = 'error';
@@ -540,12 +542,12 @@
       let xt, zt, Tf;
       if (far) {
         // 退台對拉：R-11 在遠處用拉球回擊，弧線高、上旋強
-        type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-d.spread, d.spread);
+        type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
         w.top = Math.max(0.55, d.spinMax * rand(0.7, 1));
       } else if (b.y > 0.3 && rng() < d.smash) { type = 'smash'; Tf = rand(0.27, 0.32); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
       else if (rng() < d.drop + (pFar ? FAR.dropAdd : 0) && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.56; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
       else {
-        Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.55, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-d.spread, d.spread);
+        Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.55, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
         if (rng() < d.spin) { // 旋轉球：上旋、下旋長球，或往外彎的側旋
           const k = d.spinMax * rand(0.55, 1), m = rng();
           if (m < 0.4) { type = 'loop'; w.top = k; }
