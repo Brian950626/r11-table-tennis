@@ -81,6 +81,8 @@ button { font: inherit; color: inherit; }
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .serve-btn { pointer-events: auto; font-weight: 900; font-size: 18px; letter-spacing: 0.1em; padding: 11px 36px; border-radius: 999px; border: 0; background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 0 var(--accent-deep); cursor: pointer; }
 .serve-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--accent-deep); }
+.game.demo .tip { display: none !important; }
+.demo-tag { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; pointer-events: none; font-size: 12px; color: var(--fg); background: rgba(12, 16, 36, 0.78); border: 1px solid var(--line); padding: 3px 10px; border-radius: 6px; }
 .tip { font-size: 12.5px; line-height: 1.5; color: var(--fg); background: rgba(12, 16, 36, 0.78); border: 1px solid var(--line); padding: 4px 11px; border-radius: 6px; text-align: center; max-width: 36em; }
 .tip b { color: var(--accent); font-weight: 700; }
 
@@ -404,6 +406,7 @@ button { font: inherit; color: inherit; }
 </div>
 
 <script src="engine.js"></script>
+<script src="bot.js"></script>
 <script src="skins.js"></script>
 <script src="records.js"></script>
 <script src="online.js"></script>
@@ -435,6 +438,11 @@ button { font: inherit; color: inherit; }
   // an invite link (?room=1234) opens the online lobby with the room number filled in
   let roomParam = '';
   try { const c = new URLSearchParams(location.search).get('room'); if (c && /^\d{4}$/.test(c)) { roomParam = c; modeKey = 'online'; } } catch (e) { /* ignore */ }
+  // watch mode (?demo): a test bot (bot.js) plays the near side against R-11, for comparing how rallies look
+  let demo = false;
+  try { demo = new URLSearchParams(location.search).has('demo') && !!window.R11Bot; } catch (e) { /* ignore */ }
+  if (demo) { modeKey = 'cpu'; roomParam = ''; vibeOn = false; } // nobody is holding the phone: no vibration
+  const demoBot = demo ? window.R11Bot.create({ mix: { smash: 0.12, drop: 0.06, loop: 0.35 } }) : null;
   // the engine mode behind the menu: online play only becomes a two-player game once both devices are connected
   const menuMode = () => (modeKey === 'pvp' ? 'pvp' : 'cpu');
   // two-player match length: 1 game, best of 3 or best of 5
@@ -1254,7 +1262,7 @@ button { font: inherit; color: inherit; }
         case 'let': banner('擦網重發', '發球擦網後落在對面，這球重發', '', 1300); break;
         case 'serveReady': onServeReady(e); break;
         case 'gameEnd': onGameEnd(e); break;
-        case 'gameover': onGameOver(e); saveGameRecord(); break;
+        case 'gameover': onGameOver(e); saveGameRecord(); if (demo) setTimeout(start, 4000); break;
       }
     }
     game.events.length = 0;
@@ -1390,7 +1398,7 @@ button { font: inherit; color: inherit; }
     for (const b of $('modes').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.mode === modeKey ? 'true' : 'false');
     gameEl.classList.toggle('pvp', modeKey === 'pvp');
     gameEl.classList.toggle('online', modeKey === 'online');
-    try { localStorage.setItem('r11-mode', modeKey); } catch (e) { /* ignore */ }
+    if (!demo) try { localStorage.setItem('r11-mode', modeKey); } catch (e) { /* ignore */ }
     if (!running && game.mode !== menuMode()) { game = E.createGame(diffKey, { mode: menuMode() }); game.events.length = 0; resetHud(); resize(); }
   }
   function setSound(on) {
@@ -1775,6 +1783,7 @@ button { font: inherit; color: inherit; }
     if (running && !paused) {
       applyKeys(dt);
       game.pad.tx = input.tx; game.pad.tz = input.tz;
+      if (demoBot) demoBot.step(game, dt);
       if (net.role === 'join') joinerStep(dt); // online, joined: the host runs the game, we only draw it
       else {
         if (net.role === 'host') { game.pad2.tx = net.remote.tx; game.pad2.tz = net.remote.tz; }
@@ -1817,7 +1826,7 @@ button { font: inherit; color: inherit; }
 
   // 每局打完記一筆，結算畫面顯示有沒有破紀錄
   function saveGameRecord() {
-    if (isPvp()) { $('endRec').hidden = true; return; } // 雙人對戰不是跟 R-11 打，不記進成績
+    if (isPvp() || demo) { $('endRec').hidden = true; return; } // 雙人對戰不是跟 R-11 打、觀戰模式是電腦在打，都不記進成績
     if (!recStore || game.recorded) return;
     game.recorded = true;
     const res = recStore.record({
@@ -1972,6 +1981,12 @@ button { font: inherit; color: inherit; }
       running = true; pointsPlayed = 5; $('menu').hidden = true; resetHud(); pause();
     } else resetHud();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { buildArena(); resetHud(); });
+    if (demo) {
+      const tag = document.createElement('div');
+      tag.className = 'demo-tag'; tag.textContent = '觀戰模式：電腦對打';
+      gameEl.appendChild(tag); gameEl.classList.add('demo');
+      start();
+    }
     requestAnimationFrame(frame);
   }
   boot({});

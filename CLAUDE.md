@@ -7,6 +7,8 @@
 - `npm test`：跑全部測試（需要 Node.js 18 以上，不用 `npm install`）
 - 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`
 - 看畫面：用瀏覽器打開 `index.html`，不需要伺服器
+- 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）
+- 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
 
 ## 檔案分工
 
@@ -15,6 +17,8 @@
 | `engine.js` | 球的物理、比賽規則、機器人 AI。**不能碰 DOM**，Node 測試會直接 `require` 它 |
 | `records.js` | 成績紀錄、統計、排行榜和 `localStorage` 讀寫（掛在 `window.R11Records`）。**不能碰 DOM**，`records.test.js` 會直接 `require` 它 |
 | `skins.js` | 對手造型（經典、櫻、焰、喵喵、影、靜、颯、眠，動漫風原創角色），只負責畫角色；每個造型的 `style` 是打法，對應 `engine.js` 的 `STYLES` |
+| `bot.js` | 測試機器人：代替玩家操控球拍（掛在 `window.R11Bot`），`selfplay.test.js`、`compare.js` 和觀戰模式共用。**不能碰 DOM** |
+| `compare.js` | 自動對打數據比較：回合長度、球種、球速、過網高度、落點、擊球離端線多遠 |
 | `online.js` | 連線對戰的資料（掛在 `window.R11Online`）：房主的快照、轉成加入者視角、檢查對方送來的資料。**不能碰 DOM 也不碰網路**，`online.test.js` 會直接 `require` 它 |
 | `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）；CSS 和主程式都在這個檔案裡 |
 | `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線六組測試 |
