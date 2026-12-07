@@ -55,11 +55,14 @@
 
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // rFar：玩家打上旋長球過來時，R-11 主動退台拉球的機率（玩家也在後面時它會留在後面對拉）
+  // 極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
+  //   smashY：球彈多高就會扣殺（預設 0.3 公尺）；farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
     easy: { key: 'easy', name: '簡單', ts: 0.47, pReach: 0.2, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.56, 0.64], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.075, sweet: true },
     normal: { key: 'normal', name: '普通', ts: 0.55, pReach: 0.17, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.46, 0.54], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.05, sweet: true },
     hard: { key: 'hard', name: '困難', ts: 0.63, pReach: 0.155, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.38, 0.46], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.035, sweet: false },
+    expert: { key: 'expert', name: '極難', ts: 0.68, pReach: 0.15, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.36, 0.43], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.03, sweet: false },
   };
 
   // 打法個性：每個造型一種（skins.js 的 style），疊在難度上，只改 R-11 回球和發球的選擇。
@@ -554,13 +557,16 @@
       let xt, zt, Tf;
       if (far) {
         // 退台對拉：R-11 在遠處用拉球回擊，弧線高、上旋強
-        type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
+        type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]) * (d.farFast || 1); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
         w.top = Math.max(0.55, d.spinMax * rand(0.7, 1));
-      } else if (b.y > 0.3 && rng() < d.smash) { type = 'smash'; Tf = rand(0.27, 0.32); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
+      } else if (b.y > (d.smashY || 0.3) && rng() < d.smash) { type = 'smash'; Tf = rand(0.27, 0.32); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
       else if (rng() < d.drop + (pFar ? FAR.dropAdd : 0) && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.56; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
       else {
         Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.55, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
-        if (rng() < d.spin) { // 旋轉球：上旋、下旋長球，或往外彎的側旋
+        // 主動進攻：一般回球改成兇的拉球；對方拉上旋過來時更常反拉
+        if (d.attack && rng() < d.attack * ((b.spinTop || 0) > 0.3 ? 1.5 : 1)) {
+          type = 'loop'; w.top = d.spinMax * rand(0.8, 1); Tf *= 0.88; zt = rand(0.8, 1.18);
+        } else if (rng() < d.spin) { // 旋轉球：上旋、下旋長球，或往外彎的側旋
           const k = d.spinMax * rand(0.55, 1), m = rng();
           if (m < 0.4) { type = 'loop'; w.top = k; }
           else if (m < 0.75) { type = 'chop'; w.top = -k; Tf += 0.04; }

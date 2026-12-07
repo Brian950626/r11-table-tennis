@@ -32,6 +32,7 @@
 - 玩家是一個拿著球拍的人：`pad.body`（`x`、`z`、`hand: 'fh' | 'bh'`）由 `engine.js` 的 `updateBody` 每幀跟著球拍更新（參數在 `BODY`），hit 事件帶 `hand`。姿勢（轉腰、手臂、腳步）只在 `index.html` 的 `playerPose()` 算，不影響物理。連線對戰的加入者不跑 `update`，要自己呼叫 `E.updateBody`。R-11（和連線對手）也用同一套骨架（`drawOpponent`：腿、手臂、球拍用骨架，衣服和臉用 `skins.js` 的 `drawPart`，立繪只整體縮放平移、上身正對鏡頭 `square`，不然會被拉歪、看起來在抖）。姿勢的轉腰、蹲低、正反手都經過平滑（`poseOf`），球飛過來時會自己引拍（`prep`）。玩家畫成火柴人（`drawPlayer`：一條深色外框加一條亮色線，不用漸層，每幀畫得快、動作清楚）。兩人共用一台的俯視畫面用 `drawPlayer(p, now, PL2, true)` 畫兩個人，高度會往拍子高度壓扁，不然透視會把頭甩到腳外面。
 - 退台：玩家最遠可以到 `PAD.zMax`（端線後約 2.5 公尺），發球時最遠 `PAD.serveZ`；拍子最多在身體後面 `BODY.behind`，所以退台要等腳步。離桌越遠回球飛得越久（`FAR.tfPerM`），退台時扣殺變全力拉、放短變削球；退台後最佳擊球點改成球落回桌面高度附近。R-11 收到兇的拉球（`FAR.pushTop`、`FAR.pushSpd`）會退到 `ROB.zFar` 對拉，玩家退台時它多放短（`FAR.dropAdd`）。`index.html` 的鏡頭會跟著玩家往後（`followCamera`），滑鼠換算位置要用沒往後退的鏡頭（`camBase`）。
 - 自動對準（選單的「自動對準」，`localStorage` 的 `r11-assist`，預設開）：球拍的 `auto = true` 時，對方一擊球 `aimRecv` 就用 `recvPath` 算出這球打得到的那段路存在 `pad.recv`，之後每幀 `assistStep` 照玩家自己的位置（`pad.z - pad.azs`、`pad.x - pad.axs`）挑擊球點 `pad.aim`：時機離最佳擊球點 `ASSIST.keep` 秒內就不動，超過才移到這個範圍的邊上（所以要完美還是得自己站對）；左右往球經過擊球點的位置最多靠 `ASSIST.xPull`。移的量 `pad.az`、`pad.ax`，球拍滑過去的部分 `pad.azs`、`pad.axs` 不算進 `vx`、`vz` 和引拍路徑；球快到時（`ASSIST.lock`，`pad.hold`）擊球點就不再換，球拍守在那裡等球。退台時畫面上的準星改標 `pad.aim`。測試機器人和觀戰模式不開。連線時加入者自己算，`inputMsg` 的 `a`、`c` 欄送給房主。
+- 難度有簡單、普通、困難、極難（`DIFFS` 的 `easy`／`normal`／`hard`／`expert`）。極難多了 `attack`（主動拉球進攻、對方拉過來就反拉）、`smashY`（低一點的球也扣）、`farFast`（退台反拉更快），`rFar` 也最高。雙人和連線模式時難度只當球速用。
 - R-11 退台：收到兇的拉球、已經在後面對拉（玩家不是放短）、或照 `DIFFS.rFar`（打法可以 `rFarAdd`）的機率收到上旋長球時，`planRobot` 讓它退台，左右可以跑到 `ROB.xFar`（側旋拉球離桌越遠偏越多）；退台對拉中玩家也在後面時，打完留在後面不跑回桌邊。
 - 擊球時機用 `timingOf(g, ball)` 算：球彈起後快到最高點（最高點前 `SPINFX.sweetLead` 秒）是最佳擊球點，前後 `DIFFS.perfect` 秒內打到是完美（hit 事件的 `perfect`、`timing`）。`g.sweet` 是預測的最佳擊球點，只要設定 `g.hint` 的地方都要一起設。擊球後不顯示球種名稱或時機的文字（使用者要求拿掉）。
 - 落台照真實的摩擦算：上旋加速、下旋減速，增減的速度 = `SPINFX.fricTop`／`fricBack` × 旋轉強度 × (1 + e) × 落台時往下的速度，順著球前進的方向。沒有旋轉的球才用 `SPIN.none.kh`。
@@ -51,7 +52,7 @@
 - 新動畫要尊重 `prefers-reduced-motion`（`index.html` 的 `reduced`、`skins.js` 的 `st.reduced`）：開啟時停止晃動或改成簡化版。
 - 手機優先：改畫面後要確認 390px 寬的直向手機和桌機都正常，拖曳操控仍然順。
 - 遊戲規則要符合正式桌球：11 分且領先 2 分才贏；每 2 分換發，10:10 後每分換；發球要先彈自己這邊；發球擦網後落在對面要重發。多局制（`createGame` 的 `bestOf`：1、3、5）時，上一局先接發球的人下一局先發球。正式比賽每局還要換邊，但兩人共用一台裝置換邊沒有意義，所以不做。
-- 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」都必須仍然成立，`selfplay.test.js` 會檢查。
+- 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」（看 R-11 拿到的分數比例，簡單 < 普通 < 困難 < 極難）都必須仍然成立，`selfplay.test.js` 會檢查。
 - 造型必須是原創設計，不要畫現有的動漫角色、髮型組合、制服、吉祥物或品牌圖案，這個遊戲會公開在網路上。
 - 改完任何程式都要跑 `npm test`，全部通過才算完成。
 
