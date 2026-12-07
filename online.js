@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 4; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
+  const VERSION = 5; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
   const ROOM_PREFIX = 'r11tt-'; // PeerJS 公開伺服器上的 ID 是大家共用的，加前綴避免撞到別人
   const PHASES = ['serveWait', 'toss', 'serve', 'rally', 'dead', 'break', 'over'];
 
