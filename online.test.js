@@ -60,8 +60,9 @@ const inp = O.readInput(msg, E.PAD);
 ok(near(inp.tx, -0.5) && near(inp.tz, -1.7), '加入者在近端往右 0.5、離網 1.7 → 房主的 pad2 在 x -0.5、z -1.7');
 const far = O.readInput({ t: 'i', x: 99, z: 99 }, E.PAD);
 ok(far.tx === E.PAD.xMax && far.tz === -E.PAD.zMin && O.readInput({ t: 'i', x: 'a', z: 1 }, E.PAD) === null, '超出範圍的位置會被限制；不是數字就不收');
-const am = O.readInput(wire(O.inputMsg(0, 1.6, 0.4)), E.PAD), am2 = O.readInput({ t: 'i', x: 0, z: -1.6, a: 'x' }, E.PAD), am3 = O.readInput({ t: 'i', x: 0, z: -1.6, a: 1e9 }, E.PAD);
-ok(near(am.az, -0.4) && am2.az === 0 && am3.az === E.PAD.zMax - E.PAD.zMin, '前後自動對準移的量也翻成房主的座標；不是數字當 0、太大會被限制');
+const am = O.readInput(wire(O.inputMsg(0, 1.6, 0.4, 0.2)), E.PAD), am2 = O.readInput({ t: 'i', x: 0, z: -1.6, a: 'x', c: null }, E.PAD), am3 = O.readInput({ t: 'i', x: 0, z: -1.6, a: 1e9, c: -1e9 }, E.PAD);
+ok(near(am.az, -0.4) && near(am.ax, -0.2) && am2.az === 0 && am2.ax === 0 && am3.az === E.PAD.zMax - E.PAD.zMin && am3.ax === E.PAD.xMin - E.PAD.xMax,
+  '自動對準前後、左右移的量也翻成房主的座標；不是數字當 0、太大會被限制');
 
 console.log('模擬連線打完一場');
 // 房主跑引擎；加入者只靠快照畫畫面，球拍往自己畫面上的最佳擊球點站。中間的網路只傳 JSON。

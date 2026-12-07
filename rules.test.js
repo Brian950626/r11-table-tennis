@@ -210,10 +210,10 @@ ok(m.match.games.p === 0 && !m.gameWinner, 'Deuce 中途（12:11）不算拿下�
 
 console.log('前後自動對準');
 // 懶惰的玩家：只對準左右，前後一直站在 zUser。回傳 R-11 打到桌上的球接到幾成
-function lazy(auto, zUser, seed) {
+function lazy(auto, zUser, seed, diff, how) {
   let st = seed; const rnd = () => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296);
   E.setRng(rnd);
-  const g = E.createGame('normal', {});
+  const g = E.createGame(diff || 'normal', {});
   g.pad.auto = auto;
   let hits = 0, miss = 0, wait = 0, maxPush = 0;
   for (let f = 0; f < 60 * 60 * 20 && hits + miss < 150 && g.phase !== 'over'; f++) {
@@ -222,7 +222,7 @@ function lazy(auto, zUser, seed) {
       if (e.kind === 'point' && e.hitter === 'r' && e.winner === 'r') miss++;
     }
     g.events.length = 0;
-    const t = g.sweet || g.hint;
+    const t = how === 'hint' ? g.hint : g.sweet || g.hint;
     g.pad.tx = g.hitter === 'r' && t ? t.x : 0; g.pad.tz = zUser;
     if (g.phase === 'serveWait' && g.server === 'p' && (wait += 1 / 60) > 0.5) { E.serve(g); wait = 0; }
     E.update(g, 1 / 60);
@@ -253,6 +253,11 @@ for (const z of [1.0, 2.4]) {
   for (let i = 0; i < 30; i++) { E.assistStep(g, g.pad); E.movePad(g.pad, 1 / 60, E.PAD.zMin, E.PAD.zMax); }
   ok(Math.abs(g.pad.z - sw.z) < 0.03 && Math.abs(g.pad.azs) < 0.03, `自己走到準星，球拍停在準星（${g.pad.z.toFixed(2)}），不會多退`);
 }
+{
+  // 退台站著、左右只對準球的落點：球彈起後還一直往旁邊飛，左右也要幫忙對
+  const off = lazy(false, 3.0, 11, 'hard', 'hint'), on = lazy(true, 3.0, 11, 'hard', 'hint');
+  ok(on.rate > 0.8 && on.rate > off.rate + 0.3, `困難、退台 3 公尺、左右只看落點：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到`);
+}
 // 會前後走位、會扣殺放短的測試機器人：開著自動對準也一樣打得好，扣殺、放短、拉球都還在
 {
   const B = require('./bot.js');
@@ -275,6 +280,33 @@ for (const z of [1.0, 2.4]) {
   const off = play(false), on = play(true);
   ok(on.rate >= off.rate - 0.03, `會走位的機器人：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到（不會幫倒忙）`);
   ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.drop || 0) + (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
+}
+
+console.log('R-11 退台');
+{
+  // 玩家在後面打側上旋拉球：球離桌越遠偏越多，R-11 退台時左右要跑得到（ROB.xFar）
+  let reached = 0;
+  for (let k = 1; k <= 40; k++) {
+    let st = k; E.setRng(() => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296));
+    const g = E.createGame('hard', {});
+    g.phase = 'rally'; g.hitter = 'r'; g.recvBounced = true; g.lastShot.r = 'loop';
+    g.pad.x = g.pad.tx = 0.3; g.pad.z = g.pad.tz = 3.0;
+    Object.assign(g.ball, { x: 0.3, y: 0.1, z: 3.0, vx: 0, vy: -1.6, vz: 4.5, spinTop: 0.6, spinSide: 0 });
+    g.pad.vz = -2.5; g.pad.vx = 2.5; g.time = 0;
+    g.pad.hist = [{ x: 0.05, z: 3.45, t: -0.3 }, { x: 0.3, z: 3.2, t: -0.1 }, { x: 0.3, z: 3.0, t: 0 }];
+    E._test.playerHit(g);
+    for (let f = 0; f < 600 && g.hitter === 'p' && g.phase === 'rally'; f++) { g.events.length = 0; E.update(g, 1 / 60); }
+    if (g.hitter === 'r') reached++;
+  }
+  E.setRng(Math.random);
+  ok(reached >= 36, `困難：玩家退台打完美的側上旋拉球，R-11 退台跑得到（${reached}/40 球）`);
+  // R-11 退台對拉中、玩家也在後面：打完留在後面，不會跑回桌邊
+  const g = E.createGame('hard', {});
+  g.phase = 'rally'; g.hitter = 'r'; g.robot.z = -3.0; g.pad.z = g.pad.tz = 3.0;
+  Object.assign(g.ball, { x: 0, y: 0.4, z: -1, vx: 0, vy: 1, vz: 5, spinTop: 0.8, spinSide: 0 });
+  for (let f = 0; f < 20; f++) E.update(g, 1 / 60);
+  ok(g.robot.z < -2.9, `退台對拉時 R-11 留在後面（z ${g.robot.z.toFixed(2)}）`);
+  ok(E.DIFFS.easy.rFar < E.DIFFS.normal.rFar && E.DIFFS.normal.rFar < E.DIFFS.hard.rFar, '難度越高，R-11 越常主動退台拉球（DIFFS.rFar）');
 }
 
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
