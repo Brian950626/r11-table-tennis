@@ -412,11 +412,11 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js"></script>
-<script src="bot.js"></script>
-<script src="skins.js"></script>
-<script src="records.js"></script>
-<script src="online.js"></script>
+<script src="engine.js?v=6e651941"></script>
+<script src="bot.js?v=db9dc0f3"></script>
+<script src="skins.js?v=346e35dd"></script>
+<script src="records.js?v=1b61fa43"></script>
+<script src="online.js?v=70c5d759"></script>
 <script>
 (function () {
   'use strict';
@@ -1784,7 +1784,8 @@ button { font: inherit; color: inherit; }
 
   // ---------------- flow ----------------
   function setDiff(k) {
-    diffKey = k;
+    diffKey = E.DIFFS[k] ? k : 'normal';
+    k = diffKey;
     for (const b of $('diffs').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.diff === k ? 'true' : 'false');
     try { localStorage.setItem('r11-diff', k); } catch (e) { /* ignore */ }
   }
@@ -2396,6 +2397,8 @@ button { font: inherit; color: inherit; }
     if (typeof data.soundOn === 'boolean') soundOn = data.soundOn;
     if (data.skinId && SK.byId[data.skinId]) skinId = data.skinId;
     buildPicker('skinsMenu', 'skinDescMenu'); buildPicker('skinsPause', 'skinDescPause');
+    // engine.js 沒有的難度（例如瀏覽器還拿著舊的 engine.js）就不顯示，免得選了卻變成普通
+    for (const b of $('diffs').querySelectorAll('button')) b.hidden = !E.DIFFS[b.dataset.diff];
     setDiff(diffKey); setSound(soundOn); setSkin(skinId, false); setMode(modeKey); setBestOf(bestOf);
     setVibe(vibeOn, false); setAssist(assistOn, false);
     if (roomParam) { $('joinCode').value = roomParam; setLobby('idle', `按「加入房間」進入房間 ${roomParam}`); }

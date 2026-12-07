@@ -5,7 +5,7 @@
 ## 指令
 
 - `npm test`：跑全部測試（需要 Node.js 18 以上，不用 `npm install`）
-- 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`
+- 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`、`node cache.test.js`
 - 看畫面：用瀏覽器打開 `index.html`，不需要伺服器
 - 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）；`index.html?demo=far` 會常常退台對拉
 - 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
@@ -21,7 +21,7 @@
 | `compare.js` | 自動對打數據比較：回合長度、球種、球速、過網高度、落點、擊球離端線多遠 |
 | `online.js` | 連線對戰的資料（掛在 `window.R11Online`）：房主的快照、轉成加入者視角、檢查對方送來的資料。**不能碰 DOM 也不碰網路**，`online.test.js` 會直接 `require` 它 |
 | `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）；CSS 和主程式都在這個檔案裡 |
-| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線六組測試 |
+| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、快取版本號七組測試 |
 | `.github/workflows/test.yml` | push 到 `main` 和每個 Pull Request 都會自動跑 `npm test` |
 
 ## 座標
@@ -54,6 +54,7 @@
 - 遊戲規則要符合正式桌球：11 分且領先 2 分才贏；每 2 分換發，10:10 後每分換；發球要先彈自己這邊；發球擦網後落在對面要重發。多局制（`createGame` 的 `bestOf`：1、3、5）時，上一局先接發球的人下一局先發球。正式比賽每局還要換邊，但兩人共用一台裝置換邊沒有意義，所以不做。
 - 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」（看 R-11 拿到的分數比例，簡單 < 普通 < 困難 < 極難）都必須仍然成立，`selfplay.test.js` 會檢查。
 - 造型必須是原創設計，不要畫現有的動漫角色、髮型組合、制服、吉祥物或品牌圖案，這個遊戲會公開在網路上。
+- `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
 - 改完任何程式都要跑 `npm test`，全部通過才算完成。
 
 ## Git 流程
