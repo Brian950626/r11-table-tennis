@@ -151,7 +151,6 @@
           const xi = b.x + b.vx * t + 0.5 * ax * t * t, zi = b.z + b.vz * t;
           // 擦到桌邊也算（正式規則）：球的半徑 R 碰得到桌面邊緣就是好球
           if (Math.abs(xi) <= HX + R && Math.abs(zi) <= HZ + R) tTab = t;
-          else if (!b.pass) b.pass = { x: xi, z: zi }; // 沒碰到桌子：記下球掉過桌面高度的位置，判出界時給玩家看
         }
       }
       const fy = FLOOR + R;
@@ -320,7 +319,7 @@
 
   function strikeServe(g) {
     const b = g.ball, plan = g.serveData, S = g.server;
-    b.y = plan.y0; b.vx = plan.v.vx; b.vy = plan.v.vy; b.vz = plan.v.vz; setSpin(b, 0, 0); b.pass = null;
+    b.y = plan.y0; b.vx = plan.v.vx; b.vy = plan.v.vy; b.vz = plan.v.vz; setSpin(b, 0, 0);
     g.phase = 'serve'; g.hitter = S; g.serveOwn = false; g.recvBounced = false; g.netTouched = false; g.netHit = false;
     g.rallyHits = 1; g.totalHits[S]++;
     g.lastShot[S] = 'serve';
@@ -347,11 +346,7 @@
       over = m.games[winner] >= gamesToWin(g);
       if (over) g.winner = winner; else g.gameWinner = winner;
     }
-    const ev = { kind: 'point', winner, reason, hitter: g.hitter, rally: g.rallyHits, shot: g.lastShot[g.hitter], over, gameOver, games: { p: g.match.games.p, r: g.match.games.r }, gameNo: g.match.gameNo };
-    // 出界：球從哪裡掉過桌面高度（x、z），離桌邊多遠（by，公尺）
-    const ps = g.ball.pass;
-    if (reason === 'out' && ps) { ev.x = ps.x; ev.z = ps.z; ev.by = Math.max(Math.abs(ps.x) - HX, Math.abs(ps.z) - HZ, 0); }
-    g.events.push(ev);
+    g.events.push({ kind: 'point', winner, reason, hitter: g.hitter, rally: g.rallyHits, shot: g.lastShot[g.hitter], over, gameOver, games: { p: g.match.games.p, r: g.match.games.r }, gameNo: g.match.gameNo });
   }
 
   // 下一局：比分歸零；上一局先接發球的人這局先發球（正式規則）
@@ -412,7 +407,7 @@
   // spin: { top, side } or the old names 'none' / 'top' / 'back'
   function launch(g, v, spin) {
     const b = g.ball, w = toSpin(spin);
-    b.vx = v.vx; b.vy = v.vy; b.vz = v.vz; setSpin(b, w.top, w.side); b.pass = null;
+    b.vx = v.vx; b.vy = v.vy; b.vz = v.vz; setSpin(b, w.top, w.side);
     g.recvBounced = false; g.netTouched = false; g.netHit = false;
     g.rallyHits++;
   }
