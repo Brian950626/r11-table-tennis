@@ -38,7 +38,8 @@
   //   near：在這個距離（公尺，從球桌中線算）以內算正常站位；far：比端線遠這麼多（公尺）就算退台，打法跟著變
   //   lowY：退台時球可以掉到桌面下這麼低還打得到　dropAdd：玩家退台時 R-11 多放短的機率
   //   pushTop／pushSpd：R-11 收到上旋比這個強、或球速比這個快（m/s）的拉球就退台
-  const FAR = { near: 1.6, tfPerM: 0.3, far: 0.75, lowY: -0.5, dropAdd: 0.18, pushTop: 0.6, pushSpd: 7.2 };
+  //   kick：玩家退台擊球時，來球旋轉讓回球偏掉的量只剩這個比例（退台時球已經掉下來、轉速也弱了；不然反拉上旋一半會出界）
+  const FAR = { near: 1.6, tfPerM: 0.3, far: 0.75, lowY: -0.5, dropAdd: 0.18, pushTop: 0.6, pushSpd: 7.2, kick: 0.4 };
   // 拿球拍的人（玩家，雙人模式也包括玩家 2）。都在自己的視角算：x 朝自己右手邊，z 朝自己背後。
   //   身體站在球拍後面 back 公尺，左右跟著球拍走一部分（follow、shift），所以不會整個人跟著拍子跑；
   //   移動有速度上限（speed）和反應時間（lagX、lagZ），揮拍時身體幾乎不動。
@@ -226,6 +227,13 @@
     if (v.vz === 0 || (b.z > 0) === (v.vz > 0)) return 1;
     const tn = -b.z / v.vz, gy = spinAccel(w ? w.top || 0 : 0, 0).gy;
     return b.y + v.vy * tn - 0.5 * gy * tn * tn - (NET_H + R);
+  }
+  // 在端線外、比桌面低的地方擊球：球要先高過自己這邊的桌邊才不會撞到桌子（m）；正 = 過得去
+  function edgeMargin(b, v, w) {
+    const az = Math.abs(b.z), lim = HZ + R;
+    if (az <= lim || v.vz === 0 || (b.z > 0) === (v.vz > 0)) return 1;
+    const t = (az - lim) / Math.abs(v.vz), gy = spinAccel(w ? w.top || 0 : 0, 0).gy;
+    return b.y + v.vy * t - 0.5 * gy * t * t - R;
   }
 
   // legal serve: first bounce on the server's half (B1), then on the receiver's half at (x2, z2)
@@ -529,9 +537,9 @@
     if (perfect) { xt = clamp(xt, -(HX - 0.1), HX - 0.1); zt = clamp(zt, -(HZ - 0.12), -0.25); } // 一定打在桌上
     xt *= s; zt *= s;
     let v = aimVelocity(b, xt, zt, Tf, w);
-    if (type !== 'smash' || b.y > 0.16 || perfect) {
-      for (let n = 0; n < 14 && netMargin(b, v, w) < 0.02; n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
-    }
+    // 弧線拉高到過得了網（低球扣殺例外：硬扣低球本來就容易掛網），從桌面以下撈球時也要先高過自己的桌邊
+    const needNet = type !== 'smash' || b.y > 0.16 || perfect;
+    for (let n = 0; n < 24 && ((needNet && netMargin(b, v, w) < 0.02) || edgeMargin(b, v, w) < 0.02); n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
     if (edge > 0) {
       // 擦邊：球打在拍子邊緣，力量和旋轉大多傳不過去，球往打到的那一側歪掉，高度也不穩
       const out = Math.sign(b.x - p.x) || 1;
@@ -542,8 +550,8 @@
       w.side = w.side * (1 - 0.75 * edge) + out * 0.3 * edge;
       type = 'edge';
     }
-    // 來球的旋轉讓回球偏掉：完美時機完全化解，擋球卸掉一半
-    const kick = receiveKick(inc, w), kk = perfect ? 0 : type === 'block' ? 0.5 : 1;
+    // 來球的旋轉讓回球偏掉：完美時機完全化解，擋球卸掉一半；退台時球已經掉下來、轉速也弱了，只剩 FAR.kick
+    const kick = receiveKick(inc, w), kk = perfect ? 0 : (type === 'block' ? 0.5 : 1) * (far ? FAR.kick : 1);
     v.vx += kick.vx * kk; v.vy += kick.vy * kk;
     if (perfect) g.perfects[who]++;
     g.lastPerfect = perfect;
@@ -599,7 +607,7 @@
       }
       Tf *= farTempo(-b.z);
       v = aimVelocity(b, xt, zt, Tf, w);
-      for (let n = 0; n < 14 && netMargin(b, v, w) < 0.03; n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
+      for (let n = 0; n < 24 && (netMargin(b, v, w) < 0.03 || edgeMargin(b, v, w) < 0.02); n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
     }
     g.hitter = 'r'; g.lastShot.r = type; g.totalHits.r++; r.swing = 1; r.plan = null;
     launch(g, v, w);
@@ -869,6 +877,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, edgeMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);

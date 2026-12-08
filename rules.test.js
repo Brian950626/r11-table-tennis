@@ -341,5 +341,26 @@ console.log('R-11 退台');
   ok(E.DIFFS.easy.rFar < E.DIFFS.normal.rFar && E.DIFFS.normal.rFar < E.DIFFS.hard.rFar, '難度越高，R-11 越常主動退台拉球（DIFFS.rFar）');
 }
 
+console.log('玩家退台回球');
+{
+  // 退台反拉上旋：退台時來球旋轉只剩 FAR.kick 的影響，不會一半都飛出端線；從桌面以下撈球也會先高過自己的桌邊
+  let n = 0, inTable = 0, long = 0, side = 0, lowN = 0, lowSide = 0, sd = 9;
+  E.setRng(() => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; });
+  for (const z of [2.2, 2.8, 3.4]) for (const y of [-0.4, -0.2, 0, 0.2]) for (const push of [0, 0.5, 1.5]) for (const inTop of [0.5, 0.9]) for (let k = 0; k < 4; k++) {
+    const t = E.createGame('hard'); t.phase = 'rally'; t.hitter = 'r'; t.recvBounced = true;
+    const x = (k - 1.5) * 0.25;
+    Object.assign(t.ball, { x, y, z, vx: 0, vy: -2, vz: 4, spinTop: inTop, spinSide: 0 });
+    Object.assign(t.pad, { x, z, vx: 0, vz: -push, hist: [] });
+    E._test.playerHit(t); n++;
+    let res = null;
+    for (let i = 0; i < 3000 && !res; i++) { const ev = []; E.stepBall(t.ball, 1 / 1000, ev); for (const e of ev) if (!res) res = e.type === 'bounce' ? (e.side === 'r' ? 'in' : 'own') : e.type === 'side' ? 'side' : e.type === 'floor' || e.type === 'far' ? 'long' : e.type === 'net' ? 'net' : null; }
+    if (res === 'in') inTable++; else if (res === 'long') long++; else if (res === 'side') side++;
+    if (y < 0) { lowN++; if (res === 'side') lowSide++; }
+  }
+  E.setRng(Math.random);
+  ok(inTable / n > 0.9 && long / n < 0.08, `困難：退台反拉上旋，${inTable}／${n} 球落在對面桌上、${long} 球出端線（要 9 成以上進、出界少於 8%）`);
+  ok(lowSide === 0, `退台從桌面以下撈球（${lowN} 球）會先高過自己的桌邊，不會撞到桌子`);
+}
+
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);
