@@ -34,7 +34,7 @@
 - 自動對準（選單的「自動對準」，`localStorage` 的 `r11-assist`，預設開）：球拍的 `auto = true` 時，對方一擊球 `aimRecv` 就用 `recvPath` 算出這球打得到的那段路存在 `pad.recv`，之後每幀 `assistStep` 照玩家自己的位置（`pad.z - pad.azs`、`pad.x - pad.axs`）挑擊球點 `pad.aim`：時機離最佳擊球點 `ASSIST.keep` 秒內就不動，超過才移到這個範圍的邊上（所以要完美還是得自己站對）；左右往球經過擊球點的位置最多靠 `ASSIST.xPull`。移的量 `pad.az`、`pad.ax`，球拍滑過去的部分 `pad.azs`、`pad.axs` 不算進 `vx`、`vz` 和引拍路徑；球快到時（`ASSIST.lock`，`pad.hold`）擊球點就不再換，球拍守在那裡等球。退台時畫面上的準星改標 `pad.aim`。測試機器人和觀戰模式不開。連線時加入者自己算，`inputMsg` 的 `a`、`c` 欄送給房主。
 - 難度有簡單、普通、困難、極難（`DIFFS` 的 `easy`／`normal`／`hard`／`expert`）。極難多了 `attack`（主動拉球進攻、對方拉過來就反拉）、`smashY`（低一點的球也扣）、`farFast`（退台反拉更快），`rFar` 也最高。雙人和連線模式時難度只當球速用。
 - R-11 退台：收到兇的拉球、已經在後面對拉（玩家不是放短）、或照 `DIFFS.rFar`（打法可以 `rFarAdd`）的機率收到上旋長球時，`planRobot` 讓它退台，左右可以跑到 `ROB.xFar`（側旋拉球離桌越遠偏越多）；退台對拉中玩家也在後面時，打完留在後面不跑回桌邊。
-- 擊球時機用 `timingOf(g, ball)` 算：球彈起後快到最高點（最高點前 `SPINFX.sweetLead` 秒）是最佳擊球點，前後 `DIFFS.perfect` 秒內打到是完美（hit 事件的 `perfect`、`timing`）。`g.sweet` 是預測的最佳擊球點，只要設定 `g.hint` 的地方都要一起設。擊球後不顯示球種名稱或時機的文字（使用者要求拿掉）。
+- 擊球時機用 `timingOf(g, ball)` 算：球彈起後快到最高點（最高點前 `SPINFX.sweetLead` 秒）是最佳擊球點，前後 `DIFFS.perfect` 秒內打到是完美（hit 事件的 `perfect`、`timing`）。玩家（雙人模式兩個人）每一拍的飛行時間都乘 `SPINFX.pTempo`（小於 1，球比 R-11 的快一點）。`g.sweet` 是預測的最佳擊球點，只要設定 `g.hint` 的地方都要一起設。擊球後不顯示球種名稱或時機的文字（使用者要求拿掉）。
 - 落台照真實的摩擦算：上旋加速、下旋減速，增減的速度 = `SPINFX.fricTop`／`fricBack` × 旋轉強度 × (1 + e) × 落台時往下的速度，順著球前進的方向。沒有旋轉的球才用 `SPIN.none.kh`。
 - 連線對戰：建立房間的「房主」跑引擎（`mode: 'pvp'`），自己是 `'p'`，加入的人是 `'r'`（`pad2`）。加入的人不跑 `update`，只套用房主每幀送來的快照（`online.js` 的 `applySnapshot`：x、z 變號，`'p'`、`'r'` 對調），所以在他的畫面上自己也是近端的 `'p'`。
   - `index.html` 裡 `isPvp()` 是「兩個人對打」（同一台或連線），`isLocalPvp()` 才是「兩人共用這台裝置」（俯視角、分割畫面操控）；視角和操控要用 `isLocalPvp()`。
