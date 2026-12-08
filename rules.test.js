@@ -45,6 +45,23 @@ ok(!la.bounce && la.pt && la.pt.reason === 'out', '球心超出端線 3.5 公分
 la = landAt(-0.9, E.HX + 0.015);
 ok(la.bounce && (!la.pt || la.pt.reason !== 'out'), '邊線也一樣：球心超出 1.5 公分還擦到桌邊 → 好球');
 
+// 球不能穿過桌子：在端線外、比桌面低的地方往前打，會撞到桌子側面彈回來（失分），從桌子底下往上打會撞到桌底
+const inside = (b) => Math.abs(b.x) < E.HX && Math.abs(b.z) < E.HZ && b.y < 0.02 - 1e-4 && b.y > -0.045 - 0.02 + 1e-4;
+for (const [label, pos, vel] of [
+  ['端線外、比桌面低 3 公分往前上方打', { x: 0.2, y: -0.03, z: 1.42 }, { vx: 0, vy: 2.2, vz: -5.8 }],
+  ['端線外、剛好在桌面高度往前打', { x: -0.3, y: 0.005, z: 1.41 }, { vx: 0.3, vy: 1.8, vz: -5.5 }],
+  ['邊線外、比桌面低往桌子裡打', { x: 0.8, y: -0.02, z: 0.6 }, { vx: -4, vy: 1.5, vz: -1 }],
+  ['從桌子底下往上打', { x: 0.1, y: -0.2, z: 1.0 }, { vx: 0, vy: 3, vz: -1 }],
+]) {
+  const t = E.createGame('normal'); t.events.length = 0;
+  t.phase = 'rally'; t.hitter = 'p'; t.recvBounced = false; t.netHit = false; t.netTouched = false; t.robot.plan = null; t.pad.tx = 1.2; t.pad.tz = 3;
+  Object.assign(t.ball, pos, vel, { spin: 'none', spinTop: 0, spinSide: 0 });
+  let through = false; const ev = [];
+  for (let i = 0; i < 4 * 120 && !ev.some((e) => e.kind === 'point'); i++) { E.update(t, 1 / 120); if (inside(t.ball)) through = true; ev.push(...t.events); t.events.length = 0; }
+  const p2 = pointOf(ev);
+  ok(!through && ev.some((e) => e.kind === 'tableSide') && p2 && p2.winner === 'r', `${label} → 撞到桌子彈開，沒有穿過去，玩家失分`);
+}
+
 g = E.createGame('normal'); g.events.length = 0;
 g.phase = 'rally'; g.hitter = 'p'; g.pad.tz = 2.0;
 Object.assign(g.ball, { x: 0, y: 0.25, z: 1.5, vx: 0, spin: 'none', vz: -1.5 / 0.25, vy: (0.08 - 0.25 + 0.5 * 9.81 * 0.25 * 0.25) / 0.25 });
