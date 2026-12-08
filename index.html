@@ -412,11 +412,11 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js?v=55c21514"></script>
+<script src="engine.js?v=65fbacf1"></script>
 <script src="bot.js?v=db9dc0f3"></script>
 <script src="skins.js?v=346e35dd"></script>
 <script src="records.js?v=1b61fa43"></script>
-<script src="online.js?v=7c6a333f"></script>
+<script src="online.js?v=bca01627"></script>
 <script>
 (function () {
   'use strict';
@@ -1407,6 +1407,7 @@ button { font: inherit; color: inherit; }
       },
       // ball into the net: a muffled thump and rustle
       net() { noise(0.14, { filter: 'lowpass', freq: 900, to: 300, gain: 0.15 }); tone(150, 0.12, { to: 80, gain: 0.08 }); },
+      tableSide(pan) { noise(0.05, { filter: 'lowpass', freq: 1400, to: 500, gain: 0.14, pan }); tone(210, 0.06, { to: 120, gain: 0.07 }); }, // 撞到桌子側面或底下：悶悶的一聲
       // ball clipping the top of the net: a sharp tick and a quick buzz of the tape
       netcord() {
         tone(2300, 0.03, { to: 1700, gain: 0.1 });
@@ -1649,6 +1650,7 @@ button { font: inherit; color: inherit; }
         }
         case 'bounce': Sound.bounce(pan(e.x), e.speed, e.z); fx.push({ kind: 'ring', x: e.x, z: e.z, t: 0 }); break;
         case 'net': Sound.net(); netFlash = 1; break;
+        case 'tableSide': Sound.tableSide(pan(e.x)); break;
         case 'netcord': Sound.netcord(); netFlash = 1; if (e.live) callout('擦網！'); break;
         case 'floor': Sound.floor(e.speed); break;
         case 'toss': Sound.toss(); break;

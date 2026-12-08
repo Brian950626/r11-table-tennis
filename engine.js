@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
   const G = 9.81, R = 0.02;
-  const HX = 0.7625, HZ = 1.37, NET_H = 0.1525, NET_X = HX + 0.1525, FLOOR = -0.76;
+  const HX = 0.7625, HZ = 1.37, TABLE_T = 0.045, NET_H = 0.1525, NET_X = HX + 0.1525, FLOOR = -0.76;
   // e：落台後往上彈的比例；kh：沒有旋轉的球落台後往前的速度剩多少
   const SPIN = { none: { e: 0.89, kh: 0.97 }, top: { e: 0.8 }, back: { e: 0.7 } };
   // 旋轉的強度：spinTop +1 是最強上旋、-1 是最強下旋；spinSide +1 往 +x 彎、-1 往 -x 彎。
@@ -158,7 +158,25 @@
         const t = (b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * gy * (b.y - fy)))) / gy;
         if (t <= h) tFlo = t;
       }
-      const tE = Math.min(tNet, tTab, tFlo);
+      // 桌子本身是一塊厚 TABLE_T 的板子：球從桌面以下往桌子裡跑（從端線、邊線外低低地打過來，或從桌子底下往上），
+      // 會撞到桌子的側面（球心比 R 低就碰得到桌邊）或底面彈開，不會穿過去
+      let tWall = Infinity, wall = null;
+      const yAt = (t) => b.y + b.vy * t - 0.5 * gy * t * t;
+      for (const [k, lim, olim] of [['z', HZ + R, HX + R], ['x', HX + R, HZ + R]]) {
+        const p0 = b[k], v = k === 'z' ? b.vz : b.vx;
+        if (Math.abs(p0) < lim || v === 0 || (v > 0) === (p0 > 0)) continue; // 要從桌子外面往裡面跑
+        const t = (Math.abs(p0) - lim) / Math.abs(v);
+        if (t > h || t >= tWall) continue;
+        const yt = yAt(t), ot = k === 'z' ? b.x + b.vx * t + 0.5 * ax * t * t : b.z + b.vz * t;
+        if (yt < R && yt >= -TABLE_T - R && Math.abs(ot) <= olim) { tWall = t; wall = k; }
+      }
+      const yb = -TABLE_T - R;
+      if (b.y < yb && ny >= yb && b.vy > 0) {
+        const t = (b.vy - Math.sqrt(Math.max(0, b.vy * b.vy - 2 * gy * (yb - b.y)))) / gy;
+        const xt = b.x + b.vx * t + 0.5 * ax * t * t, zt = b.z + b.vz * t;
+        if (t <= h && t < tWall && Math.abs(xt) <= HX && Math.abs(zt) <= HZ) { tWall = t; wall = 'y'; }
+      }
+      const tE = Math.min(tNet, tTab, tFlo, tWall);
       const ta = tE === Infinity ? h : Math.max(0, tE);
       b.x += b.vx * ta + 0.5 * ax * ta * ta; b.vx += ax * ta;
       b.z += b.vz * ta; b.y += b.vy * ta - 0.5 * gy * ta * ta; b.vy -= gy * ta;
@@ -182,6 +200,12 @@
         b.y = R; b.vy = -b.vy * e; b.vx = b.vx * kh + SPINFX.kickSide * s; b.vz *= kh;
         setSpin(b, t * SPINFX.keepTop, s * SPINFX.keepSide);
         ev.push({ type: 'bounce', side: b.z > 0 ? 'p' : 'r', x: b.x, z: b.z, speed: Math.hypot(b.vx, b.vz) });
+      } else if (tE === tWall) {
+        setSpin(b, b.spinTop * 0.5, b.spinSide * 0.5);
+        if (wall === 'y') { b.y = yb - 1e-4; b.vy = -b.vy * 0.35; b.vx *= 0.8; b.vz *= 0.8; }
+        else if (wall === 'z') { b.z = Math.sign(b.z) * (HZ + R + 1e-4); b.vz = -b.vz * 0.35; b.vx *= 0.7; b.vy *= 0.7; }
+        else { b.x = Math.sign(b.x) * (HX + R + 1e-4); b.vx = -b.vx * 0.35; b.vz *= 0.7; b.vy *= 0.7; }
+        ev.push({ type: 'side', x: b.x, z: b.z });
       } else {
         setSpin(b, 0, 0);
         b.y = fy; b.vy = -b.vy * 0.55; b.vx *= 0.7; b.vz *= 0.7;
@@ -378,6 +402,7 @@
   function handleBallEvent(g, e) {
     if (e.type === 'bounce') g.events.push({ kind: 'bounce', x: e.x, z: e.z, speed: e.speed });
     else if (e.type === 'net') g.events.push({ kind: 'net' });
+    else if (e.type === 'side') g.events.push({ kind: 'tableSide', x: e.x });
     else if (e.type === 'netcord') g.events.push({ kind: 'netcord', live: g.phase === 'rally' });
     else if (e.type === 'floor' && e.speed > 0.3) g.events.push({ kind: 'floor', speed: e.speed });
     if (g.phase !== 'serve' && g.phase !== 'rally') return;
