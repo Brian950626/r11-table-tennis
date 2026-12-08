@@ -48,7 +48,7 @@
   // 前後自動對準（球拍的 auto = true 時）：對方一擊球，就算出這球打得到的那段路；玩家站的深度太前或太後時，
   //   球拍自己前後滑到打得到的地方，玩家只要管左右。
   //   keep：時機離最佳擊球點這麼多秒以內就不動（照玩家自己站的位置打，要完美還是得自己站對）；超過才移到這個範圍的邊上
-  //   滑動的部分（p.az 目標、p.azs 現在滑到哪）不算進揮拍速度和引拍，所以不會自己變成扣殺或放短
+  //   滑動的部分（p.az 目標、p.azs 現在滑到哪）不算進揮拍速度和引拍，所以不會自己變成扣殺或削球
   //   rate：滑過去的快慢（每秒）　vmax：最快幾 m/s（腳步跟得上）　lock：球再這麼多秒就到了就不再改（擊球那一下完全跟著手指）
   //   xPull：左右也幫忙對準：球拍往「球經過擊球深度時的左右位置」最多靠過去這麼多公尺（p.ax、p.axs，一樣不算揮拍速度）。
   //     退台時球彈起後還一直往旁邊飛，很難看準，這個最有用
@@ -484,12 +484,10 @@
       type = 'smash';
       const k = clamp((push - 1.0) / 1.6, 0, 1);
       Tf = 0.35 - 0.15 * k; zt = -1.02 - 0.12 * rng(); top = SPINFX.smashTop; sig += 0.04; // 推得越用力越快，全力扣殺飛行時間只有 0.2 秒
-    } else if (push < -0.8) {
-      type = 'drop'; Tf = 0.56; zt = -0.34 - 0.14 * rng(); top = -1;
     } else if (push > 0.35) { // 輕推：上旋
       type = 'loop'; top = 0.45 + 0.45 * clamp((push - 0.35) / 0.65, 0, 1);
       Tf = 0.5 - 0.1 * clamp(push, 0, 1); zt = -0.8 - 0.35 * rng();
-    } else if (push < -0.3) { // 輕拉：下旋長球
+    } else if (push < -0.3) { // 往後拉：下旋長球，拉得越用力下旋越強（玩家沒有放短，使用者要求拿掉：往後退時太容易不小心打出來）
       type = 'chop'; top = -(0.45 + 0.45 * clamp((-push - 0.3) / 0.5, 0, 1));
       Tf = 0.54; zt = -0.7 - 0.38 * rng();
     } else if (Math.hypot(push, side) < SPINFX.blockPad && Math.hypot(b.vx, b.vz) >= SPINFX.blockIn) {
@@ -499,10 +497,9 @@
     } else {
       Tf = 0.5 - 0.1 * clamp(push, 0, 1); zt = -0.72 - 0.4 * rng();
     }
-    // 退台：離桌遠了，扣殺變成全力拉球（爆衝），放短變成削球（下旋長球，守備型打法），擋球擋不到變成一般回球
+    // 退台：離桌遠了，扣殺變成全力拉球（爆衝），擋球擋不到變成一般回球
     const far = s * b.z - HZ > FAR.far;
     if (far && type === 'smash') { type = 'loop'; top = 1; Tf = 0.4; zt = -0.95 - 0.2 * rng(); sig -= 0.02; }
-    else if (far && type === 'drop') { type = 'chop'; top = -0.9; Tf = 0.56; zt = -0.85 - 0.3 * rng(); }
     else if (far && type === 'block') type = 'drive';
     // 引拍後往前揮＝拉球：拉得越後面、揮得越快，上旋越強。斜著往前揮，有一部分變成側旋（側上旋）
     const sw = swingPath(p, s);
@@ -562,7 +559,7 @@
     const b = g.ball, r = g.robot, d = g.diff, p = g.pad;
     const off = clamp(Math.abs(b.x - r.x) / d.rReach, 0, 1);
     const inc = g.lastShot.p, spinIn = Math.abs(b.spinTop || 0) + Math.abs(b.spinSide || 0);
-    const errP = d.rErr + d.rErrK * (0.7 * off * off + (inc === 'smash' ? 0.7 : 0) + (inc === 'drop' ? 0.45 : 0) + (g.lastPerfect ? SPINFX.perfectErr : 0)) + d.rSpinErr * spinIn;
+    const errP = d.rErr + d.rErrK * (0.7 * off * off + (inc === 'smash' ? 0.7 : 0) + (g.lastPerfect ? SPINFX.perfectErr : 0)) + d.rSpinErr * spinIn;
     let type = 'drive', v;
     const w = { top: 0, side: 0 };
     const far = -b.z - HZ > FAR.far, pFar = p.z - HZ > FAR.far;
@@ -700,7 +697,7 @@
     assistStep(g, p);
   }
   // 每幀：照玩家自己的位置（球拍扣掉自動移的部分：u、ux）挑擊球點 p.aim，算出要自動移多少（p.az、p.ax）。
-  // 玩家自己走到準星也不會多移；往前推、往後拉、左右揮的速度照樣算成扣殺、放短、方向。
+  // 玩家自己走到準星也不會多移；往前推、往後拉、左右揮的速度照樣算成扣殺、削球、方向。
   // 球快到了（ASSIST.lock 秒內）擊球點就不再換（p.hold）：球拍守在那裡等球，這時手指怎麼揮只決定球種和方向
   function assistStep(g, p) {
     if (!p.recv) { p.az = 0; p.ax = 0; p.aim = null; p.hold = false; return; }
@@ -721,9 +718,9 @@
     // 兇的拉球（上旋強或球快）：R-11 退台，等球落回桌面高度附近再拉回去。
     // 已經在後面對拉（R-11 退台中）就留在後面；收到上旋長球時也會照 rFar 的機率主動退台拉
     const rb = g.robot, top = g.ball.spinTop || 0;
-    const stayFar = -rb.z - HZ > FAR.far && g.lastShot.p !== 'drop';
+    const stayFar = -rb.z - HZ > FAR.far;
     const pushed = top >= FAR.pushTop || Math.hypot(g.ball.vx, g.ball.vz) >= FAR.pushSpd || stayFar ||
-      (top >= 0.3 && g.lastShot.p !== 'drop' && rng() < (g.diff.rFar || 0));
+      (top >= 0.3 && rng() < (g.diff.rFar || 0));
     const deep = pushed ? ROB.zFar : ROB.zDeep;
     let bounced = false, apex = null, plane = null, last = null, drop = null;
     const path = []; // 退台時記下彈起後的球路，邊退邊對準球會經過的左右位置

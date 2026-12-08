@@ -86,7 +86,7 @@ ok(hFlat.type === 'drive' && hFlat.top === 0 && hFlat.side === 0, '不前後動 
 ok(hLoop.type === 'loop' && hLoop.top > 0.4, `輕推 → 上旋（強度 ${f2(hLoop.top)}）`);
 ok(hSmash.type === 'smash' && hSmash.top > 0.4, '用力推 → 扣殺，帶上旋');
 ok(hChop.type === 'chop' && hChop.top < -0.4, `輕拉 → 下旋長球（強度 ${f2(hChop.top)}）`);
-ok(hDrop.type === 'drop' && hDrop.top < -0.4, '用力拉 → 放短，帶下旋');
+ok(hDrop.type === 'chop' && hDrop.top <= hChop.top && hDrop.top < -0.8, `用力拉 → 還是下旋長球（玩家沒有放短），下旋更強（${f2(hDrop.top)}）`);
 const hSmallSide = hitWith(0, 0.6), hSideR = hitWith(0, 2.2), hSideL = hitWith(0, -2.2), hSideMid = hitWith(0, 1.4);
 ok(hSmallSide.side === 0, '小幅左右移動只改方向，不帶側旋');
 ok(hSideR.side > 0.5 && hSideL.side < -0.5, '快速往右揮 → 往右彎的側旋；往左揮 → 往左彎');
