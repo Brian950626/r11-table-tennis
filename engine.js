@@ -19,6 +19,7 @@
     blockIn: 6, blockPad: 0.3, // 擋球：來球比 blockIn 快（m/s），而且拍子幾乎沒動（比 blockPad 慢）
     sweetLead: 0.09, // 最佳擊球點在最高點之前幾秒（遊戲時間）：球快到最高點、還在上升的時候
     perfectFast: 0.95, // 完美時機的回球飛行時間乘這個倍數（球比較快）
+    pTempo: 0.88, // 玩家（雙人模式兩個人都是）每一拍的飛行時間都乘這個倍數：球比較快，來回節奏快
     perfectErr: 0.12, // R-11 接完美時機的球，多出的失誤（乘 rErrK）
     keepTop: 0.5, keepSide: 0.7, // 落台後剩下的旋轉比例
     recvY: 0.6, recvX: 0.45, recvSig: 0.03, // 接球時沒化解掉的來球旋轉讓回球偏掉多少
@@ -59,10 +60,10 @@
   //   smashY：球彈多高就會扣殺（預設 0.3 公尺）；farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
-    easy: { key: 'easy', name: '簡單', ts: 0.47, pReach: 0.2, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.56, 0.64], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.075, sweet: true },
-    normal: { key: 'normal', name: '普通', ts: 0.55, pReach: 0.17, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.46, 0.54], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.05, sweet: true },
-    hard: { key: 'hard', name: '困難', ts: 0.63, pReach: 0.155, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.38, 0.46], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.035, sweet: false },
-    expert: { key: 'expert', name: '極難', ts: 0.68, pReach: 0.15, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.36, 0.43], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.03, sweet: false },
+    easy: { key: 'easy', name: '簡單', ts: 0.47, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.56, 0.64], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.095, sweet: true },
+    normal: { key: 'normal', name: '普通', ts: 0.55, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.46, 0.54], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.065, sweet: true },
+    hard: { key: 'hard', name: '困難', ts: 0.63, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.38, 0.46], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.045, sweet: false },
+    expert: { key: 'expert', name: '極難', ts: 0.68, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.36, 0.43], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.04, sweet: false },
   };
 
   // 打法個性：每個造型一種（skins.js 的 style），疊在難度上，只改 R-11 回球和發球的選擇。
@@ -493,7 +494,7 @@
     }
     // 反手（球拍在身體左邊）：拍子在身前揮，動作小、出手快，但拉不出正手那麼強的上旋
     if (p.body && p.body.hand === 'bh') { Tf *= SPINFX.bhTempo; if (type === 'loop') { top *= SPINFX.bhTop; loopSide *= SPINFX.bhTop; } }
-    Tf *= farTempo(s * b.z);
+    Tf *= SPINFX.pTempo * farTempo(s * b.z);
     // 左右揮：側旋，球往揮的方向彎（落點照舊，彎度算在瞄準裡），揮得越快側旋越強。
     // 往自己右手邊揮是右側旋、往左揮是左側旋；平著橫揮會帶一點上旋，往後拉著橫揮則是側下旋
     const swipe = Math.sign(side) * clamp((Math.abs(side) - 0.8) / 1.4, 0, 1);
