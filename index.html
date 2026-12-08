@@ -1673,15 +1673,25 @@ button { font: inherit; color: inherit; }
     Sound.init();
     if (net.role === 'join') netSend({ t: 'serve' }); else E.serve(game, who); // online: the host's engine serves for us
   }
-  // 滑鼠指到哪、拍子就到哪。用鏡頭還沒往後退時的位置換算，不然退台時鏡頭往後、同一點會對到更遠，人會一直退；
-  // 球桌後面那段放大一點，滑鼠也退得到最遠（PAD.zMax）
-  function mouseTo(e) {
-    const r = cv.getBoundingClientRect();
+  // 滑鼠指到哪、拍子就到哪。前後用鏡頭還沒往後退時的位置換算，不然退台時鏡頭往後、同一點會對到更遠，人會一直退；
+  // 球桌後面那段放大一點，滑鼠也退得到最遠（PAD.zMax）。
+  // 左右用現在的鏡頭、在拍子現在的深度換算：退台時拍子才會畫在滑鼠底下，鏡頭跟著退的時候（mouseLive）每幀重算，
+  // 不然只前後移滑鼠、拍子在畫面上也會左右飄，退台後很難對準球
+  let mouseAt = null, mouseLive = false;
+  function mouseTo(e) { mouseAt = { x: e.clientX, y: e.clientY }; mouseLive = true; mouseApply(); }
+  function mouseApply() {
+    if (!mouseAt) return;
+    const r = cv.getBoundingClientRect(), sx = mouseAt.x - r.left, sy = mouseAt.y - r.top;
     const top = isLocalPvp(); // 兩人共用一台時是俯視鏡頭，不會跟著退
     if (!top) { cam.z = camBase.z; cam.y = camBase.y; }
-    const p = unproject(e.clientX - r.left, e.clientY - r.top, 0.15);
+    const p = unproject(sx, sy, 0.15);
     if (!top) placeCamera();
-    if (p) { input.tx = p.x; input.tz = p.z > 2.2 ? 2.2 + (p.z - 2.2) * 1.6 : p.z; clampInput(); }
+    if (!p) return;
+    input.tx = p.x; input.tz = p.z > 2.2 ? 2.2 + (p.z - 2.2) * 1.6 : p.z; clampInput();
+    if (!top) {
+      const pz = running ? game.pad.z : input.tz, d = -(0.15 - cam.y) * sp - (pz - cam.z) * cp;
+      if (d > 0.05) { input.tx = cam.x + ((sx - cx0) * d) / f; clampInput(); }
+    }
   }
   // two-player: each pointer belongs to the half of the screen it went down in, tracked by pointerId,
   // so both players can drag at the same time; a tap in your half serves
@@ -1725,6 +1735,7 @@ button { font: inherit; color: inherit; }
   let drag = null;
   cv.addEventListener('pointerdown', (e) => {
     lastPointer = e.pointerType === 'mouse' ? 'mouse' : 'touch';
+    if (e.pointerType !== 'mouse') mouseLive = false;
     if (isLocalPvp()) { pvpDown(e); return; }
     if (e.pointerType === 'mouse') { if (e.button === 0) { mouseTo(e); drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, t: performance.now(), mouse: true }; } return; }
     if (drag) return;
@@ -1756,7 +1767,7 @@ button { font: inherit; color: inherit; }
   const MOVE_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD', 'KeyW', 'KeyS'];
   window.addEventListener('keydown', (e) => {
     if (!running) return;
-    if (MOVE_KEYS.includes(e.code)) { keys.add(e.code); lastPointer = 'mouse'; e.preventDefault(); }
+    if (MOVE_KEYS.includes(e.code)) { keys.add(e.code); lastPointer = 'mouse'; mouseLive = false; e.preventDefault(); }
     else if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') && !paused && $('endMenu').hidden) {
       if (document.activeElement && document.activeElement.tagName === 'BUTTON' && e.code !== 'Space') return;
       tryServe(isLocalPvp() && e.code !== 'Space' ? 'r' : 'p'); e.preventDefault(); // two-player: Space = player 1, Enter = player 2
@@ -2229,6 +2240,7 @@ button { font: inherit; color: inherit; }
     }
     if (net.role === 'host') hostSend();
     followCamera(dt);
+    if (mouseLive && running && !paused && !isLocalPvp()) mouseApply();
     render(now, dt);
     drawThumbs(now);
     updateTip();
