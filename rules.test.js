@@ -180,9 +180,9 @@ function p2Shot(vx, vz) {
   E._test.playerHit(x, 'r');
   return { type: x.events.find((e) => e.kind === 'hit').type, hitter: x.hitter, land: E.predictBounce(x, 'p') };
 }
-const smash2 = p2Shot(0, 2.0), drop2 = p2Shot(0, -1.5), right2 = p2Shot(-1.5, 0), left2 = p2Shot(1.5, 0);
+const smash2 = p2Shot(0, 2.0), chop2 = p2Shot(0, -1.5), right2 = p2Shot(-1.5, 0), left2 = p2Shot(1.5, 0);
 ok(smash2.type === 'smash' && smash2.hitter === 'r' && smash2.land && smash2.land.z > 0.8, '玩家 2 往網子推（+z）→ 扣殺，打到玩家 1 那邊深處');
-ok(drop2.type === 'drop' && drop2.land && drop2.land.z > 0 && drop2.land.z < 0.6, '玩家 2 往後拉（-z）→ 放短，落在玩家 1 那邊網前');
+ok(chop2.type === 'chop' && chop2.land && chop2.land.z > 0.5, '玩家 2 往後拉（-z）→ 下旋長球（玩家沒有放短），落在玩家 1 那邊深處');
 ok(right2.land && left2.land && right2.land.x < -0.15 && left2.land.x > 0.15, '玩家 2 擊球時往自己右手邊（-x）移 → 球往他的右手邊飛');
 
 let lets2 = 0, kept2 = true;
@@ -265,7 +265,7 @@ function lazy(auto, zUser, seed, diff, how) {
 for (const z of [1.0, 2.4]) {
   const off = lazy(false, z, 11), on = lazy(true, z, 11);
   ok(on.rate > off.rate + 0.1 && on.rate > 0.85, `只管左右、一直站在離網 ${z} 公尺：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到`);
-  ok(on.maxPush < 0.05, '自動對準滑動的部分不算揮拍速度（不會自己變成扣殺或放短）');
+  ok(on.maxPush < 0.05, '自動對準滑動的部分不算揮拍速度（不會自己變成扣殺或削球）');
 }
 {
   const g = E.createGame('normal', {});
@@ -290,13 +290,13 @@ for (const z of [1.0, 2.4]) {
   const off = lazy(false, 3.0, 11, 'hard', 'hint'), on = lazy(true, 3.0, 11, 'hard', 'hint');
   ok(on.rate > 0.8 && on.rate > off.rate + 0.3, `困難、退台 3 公尺、左右只看落點：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到`);
 }
-// 會前後走位、會扣殺放短的測試機器人：開著自動對準也一樣打得好，扣殺、放短、拉球都還在
+// 會前後走位、會扣殺、往後拉的測試機器人：開著自動對準也一樣打得好，扣殺、下旋、拉球都還在
 {
   const B = require('./bot.js');
   const play = (auto) => {
     let st = 5; const rnd = () => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296);
     E.setRng(rnd);
-    const g = E.createGame('normal', {}), bot = B.create({ rng: rnd, mix: { smash: 0.15, drop: 0.07, loop: 0.3, far: 0.2 } });
+    const g = E.createGame('normal', {}), bot = B.create({ rng: rnd, mix: { smash: 0.15, chop: 0.07, loop: 0.3, far: 0.2 } });
     g.pad.auto = auto;
     const types = {}; let hits = 0, miss = 0;
     for (let f = 0; f < 60 * 60 * 15 && g.phase !== 'over'; f++) {
@@ -311,7 +311,7 @@ for (const z of [1.0, 2.4]) {
   };
   const off = play(false), on = play(true);
   ok(on.rate >= off.rate - 0.03, `會走位的機器人：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到（不會幫倒忙）`);
-  ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.drop || 0) + (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
+  ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
 }
 
 console.log('R-11 退台');

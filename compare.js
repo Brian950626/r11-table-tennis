@@ -21,7 +21,7 @@ const arg = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && args[
 const opt = { diff: arg('diff', 'normal'), style: arg('style', 'allround'), games: Number(arg('games', 40)), save: arg('save', ''), vs: arg('vs', '') };
 if (!E.DIFFS[opt.diff]) { console.error(`沒有 ${opt.diff} 這個難度，可以用：${Object.keys(E.DIFFS).join('、')}`); process.exit(1); }
 if (!E.STYLES[opt.style]) { console.error(`沒有 ${opt.style} 這個打法，可以用：${Object.keys(E.STYLES).join('、')}`); process.exit(1); }
-const MIX = { smash: 0.12, drop: 0.06, loop: 0.35, far: 0.25 }; // 比較用的測試機器人：會拉球，比較像真人
+const MIX = { smash: 0.12, chop: 0.06, loop: 0.35, far: 0.25 }; // 比較用的測試機器人：會拉球，比較像真人
 
 // 收集一局的原始數據
 function playGame(seed, acc) {
