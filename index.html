@@ -412,11 +412,11 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js?v=6e651941"></script>
+<script src="engine.js?v=39197980"></script>
 <script src="bot.js?v=db9dc0f3"></script>
 <script src="skins.js?v=346e35dd"></script>
 <script src="records.js?v=1b61fa43"></script>
-<script src="online.js?v=70c5d759"></script>
+<script src="online.js?v=299439ff"></script>
 <script>
 (function () {
   'use strict';
@@ -1279,6 +1279,14 @@ button { font: inherit; color: inherit; }
         const q = e.t / 0.35; if (q >= 1) { fx.splice(k, 1); continue; }
         ctx.strokeStyle = `rgba(255,255,255,${(0.6 * (1 - q)).toFixed(3)})`; ctx.lineWidth = 1.5;
         groundEllipse(ctx, e.x, 0.002, e.z, 0.025 + 0.09 * q); ctx.stroke();
+      } else if (e.kind === 'out') { // 出界：球掉過桌面高度的地方畫一個紅叉，停留一下讓人看清楚差多少
+        const q = e.t / 1.5; if (q >= 1) { fx.splice(k, 1); continue; }
+        const a = q < 0.75 ? 1 : (1 - q) / 0.25, P = proj(e.x, 0.002, e.z), r = Math.max(9, 0.07 * P.s);
+        const cross = () => { ctx.beginPath(); ctx.moveTo(P.x - r, P.y - r * 0.6); ctx.lineTo(P.x + r, P.y + r * 0.6); ctx.moveTo(P.x + r, P.y - r * 0.6); ctx.lineTo(P.x - r, P.y + r * 0.6); ctx.stroke(); };
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(20,12,16,${(0.6 * a).toFixed(3)})`; ctx.lineWidth = 5.5; cross(); // 深色外框，在桌上、地上都看得清楚
+        ctx.strokeStyle = `rgba(255,98,98,${a.toFixed(3)})`; ctx.lineWidth = 3; cross();
+        ctx.lineWidth = 2; groundEllipse(ctx, e.x, 0.002, e.z, 0.05); ctx.stroke();
       } else if (e.kind === 'spark') {
         const q = e.t / e.life; if (q >= 1) { fx.splice(k, 1); continue; }
         ctx.fillStyle = e.col; ctx.globalAlpha = 1 - q;
@@ -1545,8 +1553,11 @@ button { font: inherit; color: inherit; }
 
   const WHY_P = (reason) => { const R = nameSp('r'); return { miss: `${R}沒接到`, out: `${R}打出界`, net: `${R}掛網`, double: `${R}沒接到短球`, ownSide: `${R}失誤`, serveFault: `${R}發球失誤` }[reason]; };
   const WHY_R = { miss: '這球沒接到', out: '出界了', net: '掛網了', double: '短球彈了兩次，要往前接', ownSide: '球打到自己這邊', serveFault: '發球失誤' };
+  // 出界差多少：差一點點的球最容易看成在桌上，標出公分數
+  const outBy = (e) => (e.reason === 'out' && typeof e.by === 'number' && e.by < 0.3 ? `（超出 ${Math.max(1, Math.round(e.by * 100))} 公分）` : '');
   function onPoint(e) {
     pointsPlayed++;
+    if (e.reason === 'out' && typeof e.x === 'number' && typeof e.z === 'number') fx.push({ kind: 'out', x: Math.max(-3, Math.min(3, e.x)), z: Math.max(-4.5, Math.min(4.5, e.z)), t: 0 });
     flipScore(e.winner, game.score[e.winner]);
     if (e.reason === 'out') Sound.out();
     Sound.point(e.winner === 'p' || isLocalPvp(), e.reason === 'out' ? 0.2 : 0);
@@ -1558,7 +1569,7 @@ button { font: inherit; color: inherit; }
       const won = e.hitter === e.winner && (e.reason === 'miss' || e.reason === 'double');
       if (e.gameOver) renderGames();
       const main = e.over ? (game.match.bestOf > 1 ? `${W} 贏得比賽` : `${W} 拿下這局`) : e.gameOver ? `${W} 拿下第 ${e.gameNo} 局` : won && e.shot === 'smash' ? `${W} 扣殺得分！` : won && e.shot === 'drop' ? `${W} 放短得分！` : `${W} 得分`;
-      banner(main, why[e.reason], toneOf(e.winner));
+      banner(main, why[e.reason] + outBy(e), toneOf(e.winner));
       return;
     }
     // online matches can be best of 3 or 5, so a won game gets its own banner
@@ -1568,9 +1579,9 @@ button { font: inherit; color: inherit; }
       const main = net.role && e.over ? (multi ? '你贏得比賽！' : '你贏了這局！') : multi && e.gameOver ? `你拿下第 ${e.gameNo} 局`
         : e.hitter === 'p' && e.shot === 'smash' && (e.reason === 'miss' || e.reason === 'double') ? '扣殺得分！'
         : e.hitter === 'p' && e.shot === 'drop' && (e.reason === 'miss' || e.reason === 'double') ? '放短得分！' : '得分！';
-      banner(main, WHY_P(e.reason), 'good');
+      banner(main, WHY_P(e.reason) + outBy(e), 'good');
     } else {
-      const sub = e.hitter === 'r' && e.shot === 'smash' && e.reason === 'miss' ? `${R}扣殺` : WHY_R[e.reason];
+      const sub = e.hitter === 'r' && e.shot === 'smash' && e.reason === 'miss' ? `${R}扣殺` : WHY_R[e.reason] + outBy(e);
       banner(e.over ? (multi ? `${R}贏得比賽` : '輸了這局') : multi && e.gameOver ? `${R}拿下第 ${e.gameNo} 局` : '失分', sub, 'bad');
     }
   }

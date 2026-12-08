@@ -30,6 +30,22 @@ rallyFrom(g, 'p', { x: 0, y: 0.25, z: 1.5 }, { x: 0, z: -1.7 }, 0.45);
 let pt = pointOf(runUntilPoint(g, 4));
 ok(pt && pt.winner === 'r' && pt.reason === 'out', '玩家打出底線 → 機器人得分（出界）');
 
+ok(pt && typeof pt.by === 'number' && pt.by > 0.25 && pt.by < 0.4 && pt.z < -E.HZ, `出界的得分事件帶著球掉過桌面高度的位置（離端線 ${pt && pt.by !== undefined ? Math.round(pt.by * 100) : '?'} 公分）`);
+
+// 擦邊球：球心落在端線外、但球的半徑還碰得到桌邊 → 好球（正式規則）；再遠一點才是出界
+const landAt = (z, x) => {
+  const t = E.createGame('normal'); t.events.length = 0;
+  rallyFrom(t, 'p', { x: 0, y: 0.25, z: 1.5 }, { x: x || 0, z }, 0.45);
+  const ev = runUntilPoint(t, 4);
+  return { bounce: ev.find((e) => e.kind === 'bounce'), pt: pointOf(ev) };
+};
+let la = landAt(-(E.HZ + 0.015));
+ok(la.bounce && la.bounce.z < -E.HZ && (!la.pt || la.pt.reason !== 'out'), '球心超出端線 1.5 公分、球還擦到桌邊 → 算落在桌上（擦邊球）');
+la = landAt(-(E.HZ + 0.035));
+ok(!la.bounce && la.pt && la.pt.reason === 'out' && Math.abs(la.pt.by - 0.035) < 0.005, `球心超出端線 3.5 公分 → 出界，事件記下超出 ${la.pt && la.pt.by !== undefined ? (la.pt.by * 100).toFixed(1) : '?'} 公分`);
+la = landAt(-0.9, E.HX + 0.015);
+ok(la.bounce && (!la.pt || la.pt.reason !== 'out'), '邊線也一樣：球心超出 1.5 公分還擦到桌邊 → 好球');
+
 g = E.createGame('normal'); g.events.length = 0;
 g.phase = 'rally'; g.hitter = 'p'; g.pad.tz = 2.0;
 Object.assign(g.ball, { x: 0, y: 0.25, z: 1.5, vx: 0, spin: 'none', vz: -1.5 / 0.25, vy: (0.08 - 0.25 + 0.5 * 9.81 * 0.25 * 0.25) / 0.25 });

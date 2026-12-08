@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = 5; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
+  const VERSION = 6; // 兩邊的版本不同就不讓連（快照格式改了要加 1）
   const ROOM_PREFIX = 'r11tt-'; // PeerJS 公開伺服器上的 ID 是大家共用的，加前綴避免撞到別人
   const PHASES = ['serveWait', 'toss', 'serve', 'rally', 'dead', 'break', 'over'];
 
@@ -48,7 +48,7 @@
   const EVENT_FIELDS = {
     hit: ['who', 'type', 'hand', 'x', 'speed', 'spinTop', 'spinSide', 'edge', 'timing', 'perfect'],
     bounce: ['x', 'z', 'speed'], net: [], netcord: ['live'], floor: ['speed'], toss: ['who'], let: [],
-    point: ['winner', 'reason', 'hitter', 'rally', 'shot', 'over', 'gameOver', 'games', 'gameNo'],
+    point: ['winner', 'reason', 'hitter', 'rally', 'shot', 'over', 'gameOver', 'games', 'gameNo', 'x', 'z', 'by'],
     serveReady: ['server', 'deuce', 'gamePoint', 'initial'],
     gameEnd: ['winner', 'gameNo', 'games', 'last'],
     gameover: ['winner'],

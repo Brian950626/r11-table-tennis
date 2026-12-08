@@ -38,12 +38,13 @@ ok(near(hb.x, -vb.x, 1e-6) && near(hb.z, -vb.z, 1e-6) && near(hb.y, vb.y, 1e-6),
 console.log('事件');
 const evs = O.applySnapshot(view, wire(O.snapshot(host, [
   { kind: 'hit', who: 'p', type: 'loop', hand: 'bh', x: 0.3, speed: 6, spinTop: 0.7, spinSide: 0.2, timing: 'perfect', perfect: true },
-  { kind: 'point', winner: 'r', reason: 'out', hitter: 'p', rally: 5, shot: 'loop', over: false, gameOver: false, games: { p: 1, r: 0 }, gameNo: 2 },
+  { kind: 'point', winner: 'r', reason: 'out', hitter: 'p', rally: 5, shot: 'loop', over: false, gameOver: false, games: { p: 1, r: 0 }, gameNo: 2, x: 0.2, z: -1.4, by: 0.03 },
   { kind: 'serveReady', server: 'r', deuce: false, gamePoint: 'p', initial: false },
   { kind: 'bounce', x: 0.1, z: -0.5, speed: 5 },
 ], false)));
 ok(evs.length === 4 && evs[0].who === 'r' && evs[0].x === -0.3 && evs[0].spinSide === -0.2 && evs[0].perfect === true && evs[0].hand === 'bh', '房主的擊球在加入者那邊是對手（r）打的，位置翻過來，正反手照留');
 ok(evs[1].winner === 'p' && evs[1].hitter === 'r' && evs[1].games.p === 0 && evs[1].games.r === 1, '得分事件：贏的人、局數都對調');
+ok(evs[1].x === -0.2 && evs[1].z === 1.4 && evs[1].by === 0.03, '出界的位置翻過來、超出多少照留');
 ok(evs[2].server === 'p' && evs[2].gamePoint === 'r' && evs[3].z === 0.5, '發球方、賽末點、落台位置都轉好');
 const junk = O.applySnapshot(view, wire(Object.assign(O.snapshot(host, [], false), { ev: [
   { kind: 'hit', who: 'x', type: '<img src=x>', hand: 'left', x: 'a', speed: 1e999 }, { kind: 'eval' }, null, 5, { kind: 'point', winner: 'p', games: 'zz' },
