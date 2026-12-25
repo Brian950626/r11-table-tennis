@@ -269,7 +269,7 @@ button { font: inherit; color: inherit; }
         <button type="button" id="dEasy" data-diff="easy" aria-pressed="false"><b>簡單</b><small>球速慢，會標出落點</small></button>
         <button type="button" id="dNormal" data-diff="normal" aria-pressed="true"><b>普通</b><small class="cpu-only no-net">會打你的反手角落</small><small class="pvp-only net">標準球速</small></button>
         <button type="button" id="dHard" data-diff="hard" aria-pressed="false"><b>困難</b><small class="cpu-only no-net">球速快，會扣殺和放短</small><small class="pvp-only net">球速快，要反應更快</small></button>
-        <button type="button" id="dExpert" data-diff="expert" aria-pressed="false"><b>極難</b><small class="cpu-only no-net">主動進攻，退台一直反拉</small><small class="pvp-only net">球速最快</small></button>
+        <button type="button" id="dExpert" data-diff="expert" aria-pressed="false"><b>極難</b><small class="cpu-only no-net">很少失誤，一直主動進攻</small><small class="pvp-only net">球速最快</small></button>
       </div>
       <p class="label pvp-only net">局數</p>
       <div class="diffs pvp-only net" id="bestOfs" role="group" aria-label="局數">
@@ -414,7 +414,7 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js?v=c5836e74"></script>
+<script src="engine.js?v=c45c643c"></script>
 <script src="bot.js?v=6a405978"></script>
 <script src="skins.js?v=346e35dd"></script>
 <script src="records.js?v=1b61fa43"></script>
@@ -1798,7 +1798,7 @@ button { font: inherit; color: inherit; }
       $('stLong').textContent = game.longest; $('stSmash').textContent = game.smashWins; $('stHits').textContent = game.perfects.p;
       $('endNote').textContent = win
         ? (game.diff.key === 'expert' ? '連極難的 R-11 都擋不住你，太強了！' : game.diff.key === 'hard' ? '連困難的 R-11 都擋不住你，試試極難吧。' : '可以挑戰更高的難度了。')
-        : '多用左右移動把球打到 R-11 的兩邊，等高球再扣殺。';
+        : game.diff.key === 'expert' ? '極難的 R-11 很少自己失誤，等高球扣殺最容易逼它失誤。' : '多用左右移動把球打到 R-11 的兩邊，等高球再扣殺。';
       if (isPvp() && net.role) {
         const m = game.match, multi = m.bestOf > 1;
         $('endKicker').textContent = multi ? `連線對戰 · ${BEST_NAME[m.bestOf]} · ${game.diff.name}` : `連線對戰 · ${game.diff.name}`;

@@ -325,6 +325,36 @@ for (const z of [1.0, 2.4]) {
   ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
 }
 
+console.log('極難的 R-11');
+{
+  // 讓 R-11 在同樣的情況下打很多拍，數它失誤、扣殺、拉球各幾次，打到玩家反方向時離中線多遠
+  const shots = (diff, o) => {
+    const c = Object.assign({ from: 'drive', top: 0.4, y: 0.15, px: 0 }, o), n = 1500;
+    let seed = 11; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const x = E.createGame(diff, { rng, style: 'allround' }), num = {}, away = [];
+    for (let i = 0; i < n; i++) {
+      Object.assign(x, { phase: 'rally', hitter: 'p', recvBounced: true, lastPerfect: false }); x.lastShot.p = c.from;
+      x.pad.x = c.px; x.pad.z = 1.6; x.robot.x = 0;
+      Object.assign(x.ball, { x: 0, y: c.y, z: -1.6, vx: 0, vy: -0.5, vz: -4, spinTop: c.top, spinSide: 0 });
+      E._test.robotHit(x);
+      const t = x.lastShot.r; num[t] = (num[t] || 0) + 1;
+      if (t !== 'error' && x.hint.x * c.px < 0) away.push(Math.abs(x.hint.x));
+    }
+    return { rate: (t) => (num[t] || 0) / n, away: away.reduce((a, b) => a + b, 0) / Math.max(1, away.length), widest: Math.max(...away) };
+  };
+  const pct = (v) => (v * 100).toFixed(1) + '%';
+  const plain = shots('expert').rate('error'), smashed = shots('expert', { from: 'smash', top: 1 }).rate('error');
+  ok(plain < 0.02, `接一般的回球很少自己失誤，不會白送分（${pct(plain)}）`);
+  ok(smashed > 0.1 && smashed > plain * 5, `被扣殺時還是常常失誤：要主動打出好球才拿得到分（${pct(smashed)}）`);
+  const wE = shots('expert', { px: 0.3 }), wH = shots('hard', { px: 0.3 });
+  ok(wE.away > wH.away + 0.02, `把玩家拉得比困難更開（往反方向打，平均離中線 ${wH.away.toFixed(2)} → ${wE.away.toFixed(2)} 公尺）`);
+  ok(wE.widest < E.HX - 0.05, `再開也都打在桌上（最開 ${wE.widest.toFixed(2)} 公尺，桌邊 ${E.HX}）`);
+  const high = shots('expert', { y: 0.21 }).rate('smash');
+  ok(high > 0.7, `稍微高一點的球（21 公分）多半直接扣殺（${pct(high)}）`);
+  const loop = shots('expert', { top: 0 }).rate('loop');
+  ok(loop > 0.72, `沒有旋轉的普通球也多半主動拉上旋（${pct(loop)}）`);
+}
+
 console.log('R-11 退台');
 {
   // 玩家在後面打側上旋拉球：球離桌越遠偏越多，R-11 退台時左右要跑得到（ROB.xFar）
