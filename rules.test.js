@@ -263,7 +263,7 @@ function lazy(auto, zUser, seed, diff, how) {
   E.setRng(Math.random);
   return { rate: hits / Math.max(1, hits + miss), maxPush };
 }
-for (const z of [1.0, 2.4]) {
+for (const z of [1.0, 3.4]) {
   const off = lazy(false, z, 11), on = lazy(true, z, 11);
   ok(on.rate > off.rate + 0.1 && on.rate > 0.85, `只管左右、一直站在離網 ${z} 公尺：自動對準開 ${(on.rate * 100).toFixed(0)}%、關 ${(off.rate * 100).toFixed(0)}% 接得到`);
   ok(on.maxPush < 0.05, '自動對準滑動的部分不算揮拍速度（不會自己變成扣殺或削球）');
@@ -326,24 +326,54 @@ for (const z of [1.0, 2.4]) {
   ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
 }
 
-console.log('困難、極難的 R-11');
+console.log('R-11 每一級的能力');
 {
   // 讓 R-11 在同樣的情況下打很多拍，數它失誤、扣殺、拉球各幾次，打到玩家反方向時離中線多遠
   const shots = (diff, o) => {
     const c = Object.assign({ from: 'drive', top: 0.4, y: 0.15, px: 0 }, o), n = 1500;
     let seed = 11; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const x = E.createGame(diff, { rng, style: 'allround' }), num = {}, away = [];
+    let sp = 0;
     for (let i = 0; i < n; i++) {
       Object.assign(x, { phase: 'rally', hitter: 'p', recvBounced: true, lastPerfect: false }); x.lastShot.p = c.from;
       x.pad.x = c.px; x.pad.z = 1.6; x.robot.x = 0;
       Object.assign(x.ball, { x: 0, y: c.y, z: -1.6, vx: 0, vy: -0.5, vz: -4, spinTop: c.top, spinSide: 0 });
       E._test.robotHit(x);
-      const t = x.lastShot.r; num[t] = (num[t] || 0) + 1;
+      const t = x.lastShot.r; num[t] = (num[t] || 0) + 1; sp += Math.hypot(x.ball.vx, x.ball.vz) * x.diff.ts / n;
       if (t !== 'error' && x.hint.x * c.px < 0) away.push(Math.abs(x.hint.x));
     }
-    return { rate: (t) => (num[t] || 0) / n, away: away.reduce((a, b) => a + b, 0) / Math.max(1, away.length), widest: Math.max(...away) };
+    return { rate: (t) => (num[t] || 0) / n, away: away.reduce((a, b) => a + b, 0) / Math.max(1, away.length), widest: Math.max(...away), speed: sp };
   };
-  const pct = (v) => (v * 100).toFixed(1) + '%';
+  const pct = (v) => (v * 100).toFixed(1) + '%', LV = ['easy', 'normal', 'hard', 'expert'], NM = LV.map((d) => E.DIFFS[d].name);
+  // 每一級都要感覺得出來比前一級強：少白送分、球更快、救得到更多球
+  const free = LV.map((d) => shots(d).rate('error'));
+  ok(free[0] > free[1] * 2 && free[1] > free[2] * 1.5 && free[2] > free[3] * 1.5, `越難越少自己失誤：接一般回球的失誤率 ${LV.map((d, i) => NM[i] + ' ' + pct(free[i])).join(' → ')}`);
+  ok(free[1] < 0.06, `普通：不會一直白送分（${pct(free[1])}）`);
+  const fast = LV.map((d) => shots(d).speed);
+  ok(fast.every((v, i) => !i || v > fast[i - 1] * 1.15), `每一級的球都比前一級快 15% 以上：每秒 ${fast.map((v, i) => NM[i] + ' ' + v.toFixed(1)).join(' → ')} 公尺`);
+  // R-11 站在一邊，玩家往另一邊打：off 是球偏離拍子中心多少、side 是往旁邊揮多快，兩個都大就會打到角落
+  const saves = (diff, push, off, side) => {
+    let got = 0, land = 0;
+    for (let i = 0; i < 40; i++) {
+      let seed = i * 7 + 3; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const x = E.createGame(diff, { rng, style: 'allround' }), m = i % 2 ? 1 : -1;
+      Object.assign(x, { phase: 'rally', hitter: 'r', recvBounced: true, rallyHits: 5 });
+      Object.assign(x.robot, { x: -m * 0.25, z: -1.62 });
+      Object.assign(x.ball, { x: 0, y: 0.24, z: 1.6, vx: 0, vy: 0.4, vz: 3.5, spinTop: 0, spinSide: 0 });
+      Object.assign(x.pad, { x: -m * off * x.diff.pReach * 0.99, z: 1.6, vx: m * side, vz: -push, hist: [] }); x.pad.tx = x.pad.x; x.pad.tz = 1.6;
+      E._test.playerHit(x);
+      let inside = false;
+      for (let f = 0; f < 300 && x.phase === 'rally' && x.hitter === 'p'; f++) { x.events.length = 0; E.update(x, 1 / 60); inside = inside || x.recvBounced; }
+      if (inside) { land++; if (x.hitter === 'r') got++; }
+    }
+    return got / Math.max(1, land);
+  };
+  const SPOTS = [['一般回球打中間', 0.2, 0.3, 0], ['一般回球打兩邊', 0.2, 0.9, 0.3], ['一般回球打角落', 0.2, 1, 1], ['拉球打中間', 0.8, 0.3, 0], ['拉球打兩邊', 0.8, 0.9, 0.3], ['拉球打角落', 0.8, 1, 1], ['扣殺打中間', 2.2, 0.3, 0], ['扣殺打兩邊', 2.2, 0.9, 0.3], ['扣殺打角落', 2.2, 1, 1]];
+  const save = LV.map((d) => SPOTS.map(([, ...a]) => saves(d, ...a))), total = save.map((v) => v.reduce((a, b) => a + b, 0)), at = (d, nm) => save[LV.indexOf(d)][SPOTS.findIndex((q) => q[0] === nm)];
+  ok(total.every((v, i) => !i || v > total[i - 1] + 0.3), `越難救得到的球越多：9 種球裡 ${total.map((v, i) => NM[i] + ' ' + v.toFixed(1)).join(' → ')} 種`);
+  ok(at('normal', '拉球打兩邊') < 0.2 && at('hard', '拉球打兩邊') > 0.8, `拉球打到 R-11 的另一邊：普通救不到（${pct(at('normal', '拉球打兩邊'))}），困難救得到（${pct(at('hard', '拉球打兩邊'))}）`);
+  ok(at('hard', '拉球打角落') < 0.2 && at('expert', '拉球打角落') > 0.8, `拉球打到角落：困難救不到（${pct(at('hard', '拉球打角落'))}），極難連這種球都救得到（${pct(at('expert', '拉球打角落'))}）`);
+  ok(at('expert', '扣殺打角落') < 0.5, `極難也不是打不穿的牆：扣殺打到最角落還是得得到分（救到 ${pct(at('expert', '扣殺打角落'))}）`);
   for (const [d, nm, most] of [['hard', '困難', 0.035], ['expert', '極難', 0.02]]) {
     const plain = shots(d).rate('error'), smashed = shots(d, { from: 'smash', top: 1 }).rate('error');
     ok(plain < most, `${nm}：接一般的回球很少自己失誤，不會白送分（${pct(plain)}）`);
@@ -354,6 +384,7 @@ console.log('困難、極難的 R-11');
   ok(wE.widest < E.HX - 0.05, `再開也都打在桌上（最開 ${wE.widest.toFixed(2)} 公尺，桌邊 ${E.HX}）`);
   // 大家的回球又快又平，R-11 擊球時球高大多在 15～25 公分：扣殺的門檻太高，就等於從來不扣
   const [hN, hH, hE] = ['normal', 'hard', 'expert'].map((d) => shots(d, { y: 0.21 }).rate('smash'));
+  ok(hN > 0.4 && hN < 0.75, `普通：稍微高一點的球（21 公分）也會扣殺，但不是每次（${pct(hN)}）`);
   ok(hH > 0.6, `困難：稍微高一點的球（21 公分）多半直接扣殺（${pct(hH)}）`);
   ok(hE > 0.7 && hE > hH && hH > hN, `越難越常扣稍微高一點的球（普通 ${pct(hN)} → 困難 ${pct(hH)} → 極難 ${pct(hE)}）`);
   const [lN, lH, lE] = ['normal', 'hard', 'expert'].map((d) => shots(d, { top: 0 }).rate('loop'));

@@ -209,7 +209,7 @@ ok(!tLate.e.perfect && tLate.e.timing === 'late' && tLate.g.perfects.p === 0, '�
 const wN = E.DIFFS.normal.perfect * E.G, inN = hitTimed(lead + wN * 0.9), outN = hitTimed(lead + wN * 1.1);
 ok(inN.e.perfect && !outN.e.perfect, `普通難度：離最佳擊球點 ${E.DIFFS.normal.perfect} 秒以內才算完美`);
 ok(E.DIFFS.easy.perfect > E.DIFFS.normal.perfect && E.DIFFS.normal.perfect > E.DIFFS.hard.perfect, '難度越高，完美時機越窄');
-ok(hitTimed(lead + wN * 1.3, { diff: 'easy' }).e.perfect && !hitTimed(lead + wN * 0.9, { diff: 'hard' }).e.perfect, '同一個時機：簡單算完美，困難不算');
+ok(hitTimed(lead + wN * 1.15, { diff: 'easy' }).e.perfect && !hitTimed(lead + wN * 0.9, { diff: 'hard' }).e.perfect, '同一個時機：簡單算完美，困難不算');
 ok(tP.speed > tLate.speed, `完美時機的球比較快（${f2(tLate.speed)} → ${f2(tP.speed)} m/s）`);
 // 亂數很偏、打在拍子邊邊、來球帶強旋轉：完美時機還是打在桌上
 let allIn = true, someOut = false;

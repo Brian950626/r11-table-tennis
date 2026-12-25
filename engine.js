@@ -59,26 +59,32 @@
   //     退台時球彈起後還一直往旁邊飛，很難看準，這個最有用
   const ASSIST = { rate: 10, vmax: 3.2, keep: 0.15, inset: 0.02, lock: 0.2, xPull: 0.3 };
 
+  // 每一級都要感覺得出來差很多：
+  //   簡單：球慢、腳步最慢，常常自己失誤
+  //   普通：不再一直白送分，會打兩邊、主動拉球、扣高球；但是腳步慢，打到角落大約一半救不到
+  //   困難：更快、更常進攻，打到哪裡幾乎都救得到，要靠扣殺和完美擊球逼它失誤（rErrK）
+  //   極難：最快、幾乎不白送分，站偏時連打到另一邊角落的拉球都救得到
   // ts：遊戲時間跑多快（乘在真實時間上）：越大，兩邊的球都越快、反應時間越短，球路形狀不變　rTf：R-11 一般回球的飛行時間（遊戲時間，秒）
-  // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
+  // rSpeed：R-11 左右移動的速度　rReact：看到球之後過多久才開始動（遊戲時間，秒）：這兩個決定它救得到多遠的球
+  // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間；改 ts 要跟著乘，真實時間的寬度才不會變）；sweet：要不要在畫面上標出最佳擊球點
   // pull：開著自動對準時，站的位置離完美時機的範圍只差這麼多公尺，球拍就直接帶進去
   // rFar：玩家打上旋長球過來時，R-11 主動退台拉球的機率（玩家也在後面時它會留在後面對拉）
   // rErr：不管來球怎樣都會有的失誤率（白送的分）；rErrK：被扣殺、打到拍子邊邊、接到完美擊球時多出的失誤率（玩家逼出來的）
-  //   困難、極難的 rErr、rSpinErr 很小、rErrK 沒有跟著變小：R-11 幾乎不送分，但是扣殺還是得得到分，不會變成打不穿的牆
-  // 困難和極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
-  //   smashY：球彈多高就會扣殺（預設 0.3 公尺，但大家的回球又快又平，R-11 擊球時球高大多只有 0.15～0.25）
-  // 極難才有：farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）；
-  //   wide：打玩家反方向時離中線多遠（公尺，預設 0.35～0.62）；玩家退台時不用這個
+  //   普通以上的 rErr、rSpinErr 很小、rErrK 沒有跟著變小：R-11 幾乎不送分，但是扣殺還是得得到分，不會變成打不穿的牆
+  // 普通以上才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
+  //   smashY：球彈多高就會扣殺（預設 0.3 公尺，但大家的回球又快又平，R-11 擊球時球高大多只有 0.15～0.25）。這個很敏感，差 0.01 扣殺就多很多
+  // 困難以上才有：wide：打玩家反方向時離中線多遠（公尺，預設 0.35～0.62）；玩家退台時不用這個
+  // 極難才有：farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
     easy: { key: 'easy', name: '簡單', ts: 0.55, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.52, 0.6], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.115, pull: 0.2, sweet: true },
-    normal: { key: 'normal', name: '普通', ts: 0.65, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.43, 0.5], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.085, pull: 0.16, sweet: true },
-    hard: { key: 'hard', name: '困難', ts: 0.77, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.01, rErrK: 0.15, rTf: [0.34, 0.41], spread: 0.6, corner: 0.88, smash: 0.7, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.04, rFar: 0.3, attack: 0.45, smashY: 0.2, hint: false, perfect: 0.06, pull: 0.12, sweet: false },
-    expert: { key: 'expert', name: '極難', ts: 0.8, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.004, rErrK: 0.16, rTf: [0.335, 0.4], spread: 0.66, corner: 0.9, wide: [0.4, 0.64], smash: 0.8, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.02, rFar: 0.6, attack: 0.7, smashY: 0.2, farFast: 0.85, hint: false, perfect: 0.05, pull: 0.08, sweet: false },
+    normal: { key: 'normal', name: '普通', ts: 0.72, pReach: 0.2, rReach: 0.16, rSpeed: 1.9, rZ: 0.75, rReact: 0.17, rNoise: 0.03, rErr: 0.015, rErrK: 0.15, rTf: [0.38, 0.45], spread: 0.5, corner: 0.85, smash: 0.6, drop: 0.06, rZmin: -0.95, spin: 0.5, spinMax: 0.95, rSpinErr: 0.045, rFar: 0.2, attack: 0.4, smashY: 0.2, hint: false, perfect: 0.094, pull: 0.16, sweet: true },
+    hard: { key: 'hard', name: '困難', ts: 0.81, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.006, rErrK: 0.15, rTf: [0.34, 0.405], spread: 0.6, corner: 0.9, smash: 0.82, drop: 0.12, rZmin: -0.9, spin: 0.6, spinMax: 1.0, rSpinErr: 0.025, rFar: 0.4, attack: 0.65, smashY: 0.18, wide: [0.38, 0.63], hint: false, perfect: 0.063, pull: 0.12, sweet: false },
+    expert: { key: 'expert', name: '極難', ts: 0.9, pReach: 0.18, rReach: 0.18, rSpeed: 3.4, rZ: 0.75, rReact: 0.05, rNoise: 0.01, rErr: 0.002, rErrK: 0.18, rTf: [0.315, 0.38], spread: 0.66, corner: 0.94, wide: [0.42, 0.66], smash: 0.9, drop: 0.14, rZmin: -0.85, spin: 0.75, spinMax: 1.0, rSpinErr: 0.01, rFar: 0.65, attack: 0.85, smashY: 0.17, farFast: 0.82, hint: false, perfect: 0.056, pull: 0.08, sweet: false },
   };
 
   // 打法個性：每個造型一種（skins.js 的 style），疊在難度上，只改 R-11 回球和發球的選擇。
-  //   smash／drop／corner：扣殺、放短、打大角度的機率，先乘 xxxK 再加 xxxAdd（簡單難度只加一半）
+  //   smash／drop／corner：扣殺、放短、打大角度的機率，先乘 xxxK 再加 xxxAdd（簡單只加一半、普通加七成，不然造型的差別會蓋過難度的差別）
   //   spread：打中路時左右範圍的倍數　tempo：回球飛行時間的倍數（小於 1 球比較快）　err：失誤率的倍數
   //   dropZ：玩家站得比這裡遠（公尺）才會放短，預設 1.6
   const STYLES = {
@@ -86,15 +92,15 @@
     smash: { key: 'smash', name: '愛扣殺', smashK: 1.5, smashAdd: 0.3, tempo: 0.95, err: 1.15 },
     drop: { key: 'drop', name: '愛放短', dropK: 1.5, dropAdd: 0.22, dropZ: 1.35, smashK: 0.6, spread: 0.85 },
     angle: { key: 'angle', name: '愛打大角度', cornerK: 1.2, cornerAdd: 0.4, spread: 1.3, err: 1.1 },
-    steady: { key: 'steady', name: '穩定不失誤', err: 0.55, smashK: 0.4, cornerK: 0.5, spread: 0.8, tempo: 1.05 },
+    steady: { key: 'steady', name: '穩定不失誤', err: 0.55, smashK: 0.6, cornerK: 0.7, spread: 0.8, tempo: 1.03 },
     speed: { key: 'speed', name: '快攻', tempo: 0.86, err: 1.2, smashK: 1.1, spread: 1.1 },
     trick: { key: 'trick', name: '變化多端', dropK: 1.3, dropAdd: 0.12, dropZ: 1.45, cornerK: 1.1, cornerAdd: 0.2, smashK: 0.8, spread: 1.2, err: 1.05 },
-    lob: { key: 'lob', name: '高吊守備', tempo: 1.1, err: 0.5, smashK: 0.15, dropK: 0.5, spread: 1.3, rFarAdd: 0.3 },
+    lob: { key: 'lob', name: '高吊守備', tempo: 1.06, err: 0.5, smashK: 0.3, dropK: 0.5, spread: 1.3, rFarAdd: 0.3 },
   };
   let defaultStyle = 'allround';
   // 難度參數疊上打法個性，回傳新的一份（不改 DIFFS）
   function styled(d, s) {
-    const w = d.key === 'easy' ? 0.5 : 1;
+    const w = d.key === 'easy' ? 0.5 : d.key === 'normal' ? 0.7 : 1;
     const mix = (k, max) => clamp(d[k] * (s[k + 'K'] || 1) + (s[k + 'Add'] || 0) * w, 0, max);
     return Object.assign({}, d, {
       smash: mix('smash', 0.9), drop: mix('drop', 0.6), corner: mix('corner', 0.95), rFar: mix('rFar', 0.8),
