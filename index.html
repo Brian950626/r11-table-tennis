@@ -33,6 +33,13 @@ button { font: inherit; color: inherit; }
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 8px; pointer-events: none;
 }
 .tag { justify-self: start; margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: rgba(21, 26, 52, 0.8); white-space: nowrap; }
+.tag span + span::before { content: " · "; }
+/* phones held upright: only 40-120 px left of the scoreboard, so the online tag puts each item on its own line */
+@media (max-width: 540px) {
+  .game.online .tag { display: grid; justify-items: center; padding: 3px 8px; border-radius: 10px; }
+  .game.online .tag span + span::before { content: none; }
+}
+@media (max-width: 345px) { .game.online .tag { font-size: 11px; padding: 3px 4px; margin-left: -8px; } }
 .board { display: flex; align-items: stretch; gap: 8px; }
 .side { display: grid; justify-items: center; gap: 3px; }
 .who { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); }
@@ -1675,12 +1682,18 @@ button { font: inherit; color: inherit; }
       el.setAttribute('aria-label', `${nameOf(s)} 贏 ${m.games[s]} 局`);
     }
   }
+  // 左上角的標籤，一項一個 span：寬的畫面用「·」連成一行，手機直拿連線時一行一項（看 CSS 的 .tag），才不會蓋到比分牌
+  function setTag(items) {
+    const el = $('diffTag');
+    el.textContent = '';
+    for (const t of items) { const s = document.createElement('span'); s.textContent = t; el.append(s); }
+  }
   function resetHud() {
     $('scP').textContent = game.score.p; $('scR').textContent = game.score.r;
     renderGames();
     $('status').textContent = ''; $('rally').textContent = ''; setServer(game.server);
     const pvp = isPvp(), on = !!net.role;
-    $('diffTag').textContent = on ? netTag() : pvp ? `雙人 · ${game.diff.name}` : game.diff.name;
+    setTag(on ? netTag() : pvp ? ['雙人', game.diff.name] : [game.diff.name]);
     $('whoP').textContent = $('endWhoP').textContent = nameOf('p');
     $('whoR').textContent = $('endWhoR').textContent = nameOf('r');
     $('stSmashL').textContent = on ? '你的擊球數' : pvp ? '玩家 1 擊球數' : '扣殺得分';
@@ -2189,7 +2202,7 @@ button { font: inherit; color: inherit; }
     return peerLoading;
   }
   function netSend(m) { const c = net.conn; if (c && c.open) { try { c.send(m); } catch (e) { /* closing */ } } }
-  const netTag = () => `連線 · ${(E.DIFFS[net.diff] || game.diff).name}${net.rtt ? ` · ${Math.round(net.rtt)} ms` : ''}`;
+  const netTag = () => ['連線', (E.DIFFS[net.diff] || game.diff).name].concat(net.rtt ? `${Math.round(net.rtt)} ms` : []);
   // lobby states: idle (create / join buttons), opening, waiting (room number shown), connecting
   function setLobby(state, text, err) {
     const busy = state === 'opening' || state === 'connecting' || state === 'waiting';
@@ -2400,7 +2413,7 @@ button { font: inherit; color: inherit; }
         if (p && p.disconnected && !p.destroyed) { try { p.reconnect(); } catch (e) { /* next time */ } } else dial();
       }
     }
-    if (running) $('diffTag').textContent = netTag();
+    if (running) setTag(netTag());
   }, 1000);
   window.addEventListener('pagehide', () => { if (net.role) netSend({ t: 'bye' }); });
 
