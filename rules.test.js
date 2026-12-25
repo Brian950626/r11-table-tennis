@@ -362,5 +362,23 @@ console.log('玩家退台回球');
   ok(lowSide === 0, `退台從桌面以下撈球（${lowN} 球）會先高過自己的桌邊，不會撞到桌子`);
 }
 
+console.log('玩家近台回球');
+{
+  // 球速調快、球路變平時，同樣的旋轉偏差會讓落點飄更多：非完美時機的一般回球和輕扣，掛網、出界都要維持在少數
+  let n = 0, net = 0, long = 0, sd = 5;
+  E.setRng(() => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; });
+  for (const push of [0.2, 0.7, 1.2]) for (const y of [0.1, 0.14, 0.18, 0.24]) for (const inTop of [-0.7, -0.35, 0, 0.35]) for (const z of [1.4, 1.6, 1.8]) for (let k = 0; k < 4; k++) {
+    const t = E.createGame('hard'); t.phase = 'rally'; t.hitter = 'r'; t.recvBounced = true;
+    Object.assign(t.ball, { x: 0.1, y, z, vx: 0.2, vy: 2.2, vz: 4.5, spinTop: inTop, spinSide: 0 });
+    Object.assign(t.pad, { x: 0.1, z, vx: 0, vz: -push, hist: [] });
+    E._test.playerHit(t); n++;
+    let res = null;
+    for (let i = 0; i < 3000 && !res; i++) { const ev = []; E.stepBall(t.ball, 1 / 1000, ev); for (const e of ev) if (!res) res = e.type === 'bounce' ? 'in' : e.type === 'net' ? 'net' : e.type === 'floor' || e.type === 'far' ? 'long' : null; }
+    if (res === 'net') net++; else if (res === 'long') long++;
+  }
+  E.setRng(Math.random);
+  ok(net / n < 0.05 && long / n < 0.05, `困難：近台沒抓到完美時機的 ${n} 球，掛網 ${net} 球、出界 ${long} 球（各少於 5%）`);
+}
+
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);
