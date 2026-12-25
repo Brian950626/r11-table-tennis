@@ -35,15 +35,16 @@ ok(pt && pt.winner === 'r' && pt.reason === 'out', '玩家打出底線 → 機�
 const landAt = (z, x) => {
   const t = E.createGame('normal'); t.events.length = 0;
   rallyFrom(t, 'p', { x: 0, y: 0.25, z: 1.5 }, { x: x || 0, z }, 0.45);
-  const ev = runUntilPoint(t, 4);
-  return { bounce: ev.find((e) => e.kind === 'bounce'), pt: pointOf(ev) };
+  const ev = runUntilPoint(t, 4), pt = pointOf(ev);
+  // 只看玩家這一球：算好球之後 R-11 會打回來，它自己打出界不算
+  return { bounce: ev.find((e) => e.kind === 'bounce'), out: !!pt && pt.reason === 'out' && pt.hitter === 'p' };
 };
 let la = landAt(-(E.HZ + 0.015));
-ok(la.bounce && la.bounce.z < -E.HZ && (!la.pt || la.pt.reason !== 'out'), '球心超出端線 1.5 公分、球還擦到桌邊 → 算落在桌上（擦邊球）');
+ok(la.bounce && la.bounce.z < -E.HZ && !la.out, '球心超出端線 1.5 公分、球還擦到桌邊 → 算落在桌上（擦邊球）');
 la = landAt(-(E.HZ + 0.035));
-ok(!la.bounce && la.pt && la.pt.reason === 'out', '球心超出端線 3.5 公分 → 出界');
+ok(!la.bounce && la.out, '球心超出端線 3.5 公分 → 出界');
 la = landAt(-0.9, E.HX + 0.015);
-ok(la.bounce && (!la.pt || la.pt.reason !== 'out'), '邊線也一樣：球心超出 1.5 公分還擦到桌邊 → 好球');
+ok(la.bounce && !la.out, '邊線也一樣：球心超出 1.5 公分還擦到桌邊 → 好球');
 
 // 球不能穿過桌子：在端線外、比桌面低的地方往前打，會撞到桌子側面彈回來（失分），從桌子底下往上打會撞到桌底
 const inside = (b) => Math.abs(b.x) < E.HX && Math.abs(b.z) < E.HZ && b.y < 0.02 - 1e-4 && b.y > -0.045 - 0.02 + 1e-4;
