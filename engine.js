@@ -16,13 +16,16 @@
     fricTop: 0.26, fricBack: 0.4,
     minKeep: 0.2, // 下旋再強，落台後往前的速度至少剩這個比例（球不會倒著跑回去）
     contactSide: 0.9, // 打在球的側面（球偏離拍子中心）時最多帶出多少側旋
-    blockIn: 6, blockPad: 0.3, // 擋球：來球比 blockIn 快（m/s），而且拍子幾乎沒動（比 blockPad 慢）
+    blockIn: 6.4, blockPad: 0.3, // 擋球：來球比 blockIn 快（m/s），而且拍子幾乎沒動（比 blockPad 慢）
     sweetLead: 0.09, // 最佳擊球點在最高點之前幾秒（遊戲時間）：球快到最高點、還在上升的時候
     perfectFast: 0.95, // 完美時機的回球飛行時間乘這個倍數（球比較快）
-    pTempo: 0.88, // 玩家（雙人模式兩個人都是）每一拍的飛行時間都乘這個倍數：球比較快，來回節奏快
+    pTempo: 0.82, // 玩家（雙人模式兩個人都是）每一拍的飛行時間都乘這個倍數：球比較快，來回節奏快
     perfectErr: 0.12, // R-11 接完美時機的球，多出的失誤（乘 rErrK）
     keepTop: 0.5, keepSide: 0.7, // 落台後剩下的旋轉比例
-    recvY: 0.6, recvX: 0.45, recvSig: 0.03, // 接球時沒化解掉的來球旋轉讓回球偏掉多少
+    // 接球時沒化解掉的來球旋轉讓回球偏掉多少：recvY 上旋往上（出界）、recvYb 下旋往下（掛網）、recvX 側旋往旁邊。
+    // 回球越快越平，同樣的偏掉量落點差越多，所以改快球速（pTempo）時這幾個要一起調小
+    recvY: 0.56, recvYb: 0.5, recvX: 0.45, recvSig: 0.03,
+    lowSmash: 0.16, lowSmashTf: 1.07, // 球比 lowSmash（公尺）低時硬扣：要往上帶，球快不起來（飛行時間乘 lowSmashTf），也不保證過網
     smashTop: 1, // 扣殺帶的上旋
     loopBack: 0.12, // 擊球前從拍子拉到最後面的位置往前揮超過這個距離（公尺），就算引拍拉球
     edgeW: 0.045, // 擊球範圍外面再一圈（公尺）也算打到，但是打在拍子邊緣（擦邊）
@@ -39,7 +42,7 @@
   //   lowY：退台時球可以掉到桌面下這麼低還打得到　dropAdd：玩家退台時 R-11 多放短的機率
   //   pushTop／pushSpd：R-11 收到上旋比這個強、或球速比這個快（m/s）的拉球就退台
   //   kick：玩家退台擊球時，來球旋轉讓回球偏掉的量只剩這個比例（退台時球已經掉下來、轉速也弱了；不然反拉上旋一半會出界）
-  const FAR = { near: 1.6, tfPerM: 0.3, far: 0.75, lowY: -0.5, dropAdd: 0.18, pushTop: 0.6, pushSpd: 7.2, kick: 0.4 };
+  const FAR = { near: 1.6, tfPerM: 0.3, far: 0.75, lowY: -0.5, dropAdd: 0.18, pushTop: 0.6, pushSpd: 7.7, kick: 0.34 };
   // 拿球拍的人（玩家，雙人模式也包括玩家 2）。都在自己的視角算：x 朝自己右手邊，z 朝自己背後。
   //   身體站在球拍後面 back 公尺，左右跟著球拍走一部分（follow、shift），所以不會整個人跟著拍子跑；
   //   移動有速度上限（speed）和反應時間（lagX、lagZ），揮拍時身體幾乎不動。
@@ -55,16 +58,17 @@
   //     退台時球彈起後還一直往旁邊飛，很難看準，這個最有用
   const ASSIST = { rate: 10, vmax: 3.2, keep: 0.15, lock: 0.2, xPull: 0.3 };
 
+  // ts：遊戲時間跑多快（乘在真實時間上）：越大，兩邊的球都越快、反應時間越短，球路形狀不變　rTf：R-11 一般回球的飛行時間（遊戲時間，秒）
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
   // rFar：玩家打上旋長球過來時，R-11 主動退台拉球的機率（玩家也在後面時它會留在後面對拉）
   // 極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
   //   smashY：球彈多高就會扣殺（預設 0.3 公尺）；farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
-    easy: { key: 'easy', name: '簡單', ts: 0.47, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.56, 0.64], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.095, sweet: true },
-    normal: { key: 'normal', name: '普通', ts: 0.55, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.46, 0.54], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.065, sweet: true },
-    hard: { key: 'hard', name: '困難', ts: 0.63, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.38, 0.46], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.045, sweet: false },
-    expert: { key: 'expert', name: '極難', ts: 0.68, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.36, 0.43], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.04, sweet: false },
+    easy: { key: 'easy', name: '簡單', ts: 0.55, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.52, 0.6], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.095, sweet: true },
+    normal: { key: 'normal', name: '普通', ts: 0.65, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.43, 0.5], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.065, sweet: true },
+    hard: { key: 'hard', name: '困難', ts: 0.74, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.355, 0.43], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.045, sweet: false },
+    expert: { key: 'expert', name: '極難', ts: 0.8, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.335, 0.4], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.04, sweet: false },
   };
 
   // 打法個性：每個造型一種（skins.js 的 style），疊在難度上，只改 R-11 回球和發球的選擇。
@@ -129,7 +133,7 @@
   function receiveKick(inc, own) {
     const t = inc.top < 0 ? Math.min(0, inc.top + Math.max(0, own.top)) : Math.max(0, inc.top + Math.min(0, own.top));
     const s = inc.side < 0 ? Math.min(0, inc.side + Math.max(0, own.side)) : Math.max(0, inc.side + Math.min(0, own.side));
-    return { vx: SPINFX.recvX * s, vy: SPINFX.recvY * t };
+    return { vx: SPINFX.recvX * s, vy: (t < 0 ? SPINFX.recvYb : SPINFX.recvY) * t };
   }
 
   // ---------- ball physics: exact constant-acceleration kinematics, event-driven collisions ----------
@@ -520,6 +524,8 @@
     // 反手（球拍在身體左邊）：拍子在身前揮，動作小、出手快，但拉不出正手那麼強的上旋
     if (p.body && p.body.hand === 'bh') { Tf *= SPINFX.bhTempo; if (type === 'loop') { top *= SPINFX.bhTop; loopSide *= SPINFX.bhTop; } }
     Tf *= SPINFX.pTempo * farTempo(s * b.z);
+    const lowSmash = type === 'smash' && b.y <= SPINFX.lowSmash && !perfect;
+    if (lowSmash) Tf *= SPINFX.lowSmashTf;
     // 左右揮：側旋，球往揮的方向彎（落點照舊，彎度算在瞄準裡），揮得越快側旋越強。
     // 往自己右手邊揮是右側旋、往左揮是左側旋；平著橫揮會帶一點上旋，往後拉著橫揮則是側下旋
     const swipe = Math.sign(side) * clamp((Math.abs(side) - 0.8) / 1.4, 0, 1);
@@ -538,8 +544,7 @@
     xt *= s; zt *= s;
     let v = aimVelocity(b, xt, zt, Tf, w);
     // 弧線拉高到過得了網（低球扣殺例外：硬扣低球本來就容易掛網），從桌面以下撈球時也要先高過自己的桌邊
-    const needNet = type !== 'smash' || b.y > 0.16 || perfect;
-    for (let n = 0; n < 24 && ((needNet && netMargin(b, v, w) < 0.02) || edgeMargin(b, v, w) < 0.02); n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
+    for (let n = 0; n < 24 && ((!lowSmash && netMargin(b, v, w) < 0.02) || edgeMargin(b, v, w) < 0.02); n++) { Tf += 0.03; v = aimVelocity(b, xt, zt, Tf, w); }
     if (edge > 0) {
       // 擦邊：球打在拍子邊緣，力量和旋轉大多傳不過去，球往打到的那一側歪掉，高度也不穩
       const out = Math.sign(b.x - p.x) || 1;
@@ -591,8 +596,8 @@
         // 退台對拉：R-11 在遠處用拉球回擊，弧線高、上旋強
         type = 'loop'; Tf = rand(d.rTf[0], d.rTf[1]) * (d.farFast || 1); zt = rand(0.75, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
         w.top = Math.max(0.55, d.spinMax * rand(0.7, 1));
-      } else if (b.y > (d.smashY || 0.3) && rng() < d.smash) { type = 'smash'; Tf = rand(0.27, 0.32); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
-      else if (rng() < d.drop + (pFar ? FAR.dropAdd : 0) && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.56; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
+      } else if (b.y > (d.smashY || 0.3) && rng() < d.smash) { type = 'smash'; Tf = rand(0.25, 0.3); zt = rand(0.95, 1.15); xt = awayX(); w.top = SPINFX.smashTop; }
+      else if (rng() < d.drop + (pFar ? FAR.dropAdd : 0) && p.z > (d.dropZ || 1.6)) { type = 'drop'; Tf = 0.54; zt = rand(0.3, 0.42); xt = rand(-0.4, 0.4); w.top = -1; }
       else {
         Tf = rand(d.rTf[0], d.rTf[1]); zt = rand(0.55, 1.15); xt = d.corner > 0 && rng() < d.corner ? awayX() : rand(-sprd, sprd);
         // 主動進攻：一般回球改成兇的拉球；對方拉上旋過來時更常反拉
