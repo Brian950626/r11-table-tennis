@@ -20,7 +20,7 @@
     sweetLead: 0.09, // 最佳擊球點在最高點之前幾秒（遊戲時間）：球快到最高點、還在上升的時候
     perfectFast: 0.95, // 完美時機的回球飛行時間乘這個倍數（球比較快）
     pTempo: 0.82, // 玩家（雙人模式兩個人都是）每一拍的飛行時間都乘這個倍數：球比較快，來回節奏快
-    perfectErr: 0.12, // R-11 接完美時機的球，多出的失誤（乘 rErrK）
+    perfectErr: 0.08, // R-11 接完美時機的球，多出的失誤（乘 rErrK）
     keepTop: 0.5, keepSide: 0.7, // 落台後剩下的旋轉比例
     // 接球時沒化解掉的來球旋轉讓回球偏掉多少：recvY 上旋往上（出界）、recvYb 下旋往下（掛網）、recvX 側旋往旁邊。
     // 回球越快越平，同樣的偏掉量落點差越多，所以改快球速（pTempo）時這幾個要一起調小
@@ -51,24 +51,25 @@
   const BODY = { back: 0.36, follow: 0.55, shift: -0.1, speed: 4.6, lagX: 0.1, lagZ: 0.2, fhAt: 0.12, bhAt: -0.12, behind: 0.15 };
   // 前後自動對準（球拍的 auto = true 時）：對方一擊球，就算出這球打得到的那段路；玩家站的深度太前或太後時，
   //   球拍自己前後滑到打得到的地方，玩家只要管左右。
-  //   keep：時機離最佳擊球點這麼多秒以內就不動（照玩家自己站的位置打，要完美還是得自己站對）；超過才移到這個範圍的邊上
+  //   keep：時機離最佳擊球點這麼多秒以內就不動（照玩家自己站的位置打）；超過才移到這個範圍的邊上
   //   滑動的部分（p.az 目標、p.azs 現在滑到哪）不算進揮拍速度和引拍，所以不會自己變成扣殺或削球
   //   rate：滑過去的快慢（每秒）　vmax：最快幾 m/s（腳步跟得上）　lock：球再這麼多秒就到了就不再改（擊球那一下完全跟著手指）
   //   xPull：左右也幫忙對準：球拍往「球經過擊球深度時的左右位置」最多靠過去這麼多公尺（p.ax、p.axs，一樣不算揮拍速度）。
   //     退台時球彈起後還一直往旁邊飛，很難看準，這個最有用
-  const ASSIST = { rate: 10, vmax: 3.2, keep: 0.15, lock: 0.2, xPull: 0.3 };
+  const ASSIST = { rate: 10, vmax: 3.2, keep: 0.15, inset: 0.02, lock: 0.2, xPull: 0.3 };
 
   // ts：遊戲時間跑多快（乘在真實時間上）：越大，兩邊的球都越快、反應時間越短，球路形狀不變　rTf：R-11 一般回球的飛行時間（遊戲時間，秒）
   // perfect：完美時機的寬度（球離最高點前後幾秒內打到都算，遊戲時間）；sweet：要不要在畫面上標出最佳擊球點
+  // pull：開著自動對準時，站的位置離完美時機的範圍只差這麼多公尺，球拍就直接帶進去
   // rFar：玩家打上旋長球過來時，R-11 主動退台拉球的機率（玩家也在後面時它會留在後面對拉）
   // 極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
   //   smashY：球彈多高就會扣殺（預設 0.3 公尺）；farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
-    easy: { key: 'easy', name: '簡單', ts: 0.55, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.52, 0.6], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.095, sweet: true },
-    normal: { key: 'normal', name: '普通', ts: 0.65, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.43, 0.5], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.065, sweet: true },
-    hard: { key: 'hard', name: '困難', ts: 0.74, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.355, 0.43], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.12, rFar: 0.3, hint: false, perfect: 0.045, sweet: false },
-    expert: { key: 'expert', name: '極難', ts: 0.8, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.025, rErrK: 0.12, rTf: [0.335, 0.4], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.1, rFar: 0.6, attack: 0.35, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.04, sweet: false },
+    easy: { key: 'easy', name: '簡單', ts: 0.55, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.52, 0.6], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.115, pull: 0.2, sweet: true },
+    normal: { key: 'normal', name: '普通', ts: 0.65, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.43, 0.5], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.085, pull: 0.16, sweet: true },
+    hard: { key: 'hard', name: '困難', ts: 0.74, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.355, 0.43], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.09, rFar: 0.3, hint: false, perfect: 0.06, pull: 0.12, sweet: false },
+    expert: { key: 'expert', name: '極難', ts: 0.8, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.02, rErrK: 0.12, rTf: [0.335, 0.4], spread: 0.66, corner: 0.9, smash: 0.7, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.06, rFar: 0.6, attack: 0.55, smashY: 0.22, farFast: 0.85, hint: false, perfect: 0.05, pull: 0.08, sweet: false },
   };
 
   // 打法個性：每個造型一種（skins.js 的 style），疊在難度上，只改 R-11 回球和發球的選擇。
@@ -476,7 +477,7 @@
   // tau 是離最佳擊球點的時間（秒，遊戲時間）：負的是太早（球才剛彈起來），正的是太晚（球已經過了最高點往下掉）
   // 退台時（球已經飛過端線後面 FAR.far 公尺）來不及在最高點打，最佳擊球點改成球落回桌面高度附近（y ≈ 0.1）的時候
   function timingOf(g, b) {
-    const w = g.diff.perfect || 0.065;
+    const w = g.diff.perfect || 0.085;
     let tau;
     if (Math.abs(b.z) > HZ + FAR.far && b.vy < 0) tau = (0.1 - b.y) / Math.max(0.6, -b.vy);
     else tau = -b.vy / spinAccel(b.spinTop || 0, 0).gy + SPINFX.sweetLead;
@@ -688,19 +689,24 @@
   }
   // 挑球拍該站的深度（d：玩家自己站的深度，離網的距離）：時機在最佳擊球點前後 ASSIST.keep 秒以內的地方，挑離他最近的。
   //   近台和退台（球落回桌面高度附近）的擊球點都算，所以退台的人會留在後面、站前面的人留在前面
-  function pickDepth(pts, d) {
+  //   diff：這個難度。站的位置離完美時機的範圍不到 diff.pull 公尺，就直接帶進去（往裡面再多 ASSIST.inset 秒，才不會剛好在邊上）；
+  //   差更多只帶到打得到的地方，要完美還是得自己站對
+  function pickDepth(pts, d, diff) {
     let tmin = Infinity;
     for (const q of pts) tmin = Math.min(tmin, q.tau);
-    const lim = Math.max(ASSIST.keep, tmin + 0.004);
-    let best = null;
-    for (const q of pts) if (q.tau <= lim && (!best || Math.abs(q.depth - d) < Math.abs(best.depth - d))) best = q;
-    return best;
+    const near = (w) => {
+      const lim = Math.max(w, tmin + 0.004);
+      let best = null;
+      for (const q of pts) if (q.tau <= lim && (!best || Math.abs(q.depth - d) < Math.abs(best.depth - d))) best = q;
+      return best;
+    };
+    return Math.abs(near(diff.perfect).depth - d) <= diff.pull ? near(diff.perfect - ASSIST.inset) : near(ASSIST.keep);
   }
   // 玩家站在現在的位置（pad.tz）時，自動對準會把球拍帶到哪裡（世界座標 { x, z }；球不會過來回傳 null）
   function receiveZ(g, who) {
     const path = recvPath(g, who), p = padOf(g, who);
     if (!path) return null;
-    const q = pickDepth(path.pts, clamp(path.sg * p.tz, PAD.zMin, PAD.zMax));
+    const q = pickDepth(path.pts, clamp(path.sg * p.tz, PAD.zMin, PAD.zMax), g.diff);
     return { x: q.x, z: q.z };
   }
   // 對方擊球（或發球）後，記下接球的人這一球打得到的路線；之後每幀照他站的位置重新挑（assistStep）
@@ -717,7 +723,7 @@
     const u = p.z - (p.azs || 0), ux = p.x - (p.axs || 0), sg = p.recv.sg, b = g.ball;
     p.hold = !!p.aim && sg * b.vz > 0.5 && sg * (p.z - b.z) < ASSIST.lock * sg * b.vz;
     if (!p.hold) {
-      const q = pickDepth(p.recv.pts, clamp(sg * u, PAD.zMin, PAD.zMax));
+      const q = pickDepth(p.recv.pts, clamp(sg * u, PAD.zMin, PAD.zMax), g.diff);
       p.aim = { x: q.x, y: q.y, z: q.z }; // 球拍會在這裡碰到球（畫面上退台時的準星）
     }
     p.az = p.aim.z - u;
