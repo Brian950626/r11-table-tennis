@@ -116,7 +116,7 @@ button { font: inherit; color: inherit; }
 .row > * { flex: 1 1 130px; }
 .sound { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); cursor: pointer; justify-self: start; }
 .sound input { width: 17px; height: 17px; accent-color: var(--accent); }
-.toggles { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px 14px; }
 .result { display: grid; justify-items: center; gap: 6px; text-align: center; }
 .result-score { font-family: var(--f-num); font-weight: 800; font-size: 60px; line-height: 1; display: flex; gap: 16px; align-items: baseline; font-variant-numeric: tabular-nums; }
 .result-score small { font-size: 14px; font-weight: 700; color: var(--muted); letter-spacing: 0.1em; display: block; text-align: center; }
@@ -304,6 +304,7 @@ button { font: inherit; color: inherit; }
       <label class="sound"><input type="checkbox" id="snd1" checked> 音效</label>
       <label class="sound"><input type="checkbox" id="vib1"> 震動</label>
       <label class="sound"><input type="checkbox" id="ast1" checked> 自動對準</label>
+      <label class="sound"><input type="checkbox" id="lin1" checked> 軌跡線</label>
       </div>
       <div class="howto-wrap">
       <p class="label">怎麼玩</p>
@@ -319,6 +320,7 @@ button { font: inherit; color: inherit; }
         <div><dt>方向</dt><dd>擊球瞬間往左或往右移動，球就往那邊飛；動太大會出界。</dd></div>
         <div><dt>扣殺</dt><dd>擊球瞬間用力往前推。球要彈得夠高再扣，低球容易掛網。</dd></div>
         <div><dt>時機</dt><dd>球落台彈起來、快到最高點時打到＝<b>完美</b>：落點不會偏、球更快，來球的旋轉也不影響。簡單和普通會用準星標出最佳擊球點，往前或往後站到它附近；球外面出現亮圈時就是完美時機。</dd></div>
+        <div><dt>軌跡線</dt><dd>每一拍都會畫出整條球路，顏色跟旋轉一樣，<b>完美</b>擊球外面多一層金光；得分後線會留到下次發球，看得出球最後飛去哪。簡單和普通還會用虛線畫出球接下來會飛的路。不想看可以關掉「軌跡線」。</dd></div>
         <div><dt>擋球</dt><dd>拍子不動去擋快球：借來球的力量回去，比較穩，來球的旋轉卸掉一半。</dd></div>
         <div><dt>旋轉</dt><dd>擊球瞬間輕推＝上旋，落到對面桌上會加速往前衝；往後拉＝下旋，落台後會變慢，拉得越用力下旋越強。往右揮＝右側旋、往左揮＝左側旋（球往揮的方向彎），揮得越快越強。推得越快，球也飛得越快。</dd></div>
         <div><dt>打側面</dt><dd>球偏在拍子右邊＝摩擦到球的左側，球往右彎；偏在左邊＝摩擦到球的右側，球往左彎。跟揮拍方向相反的那一側，側旋會反過來。</dd></div>
@@ -349,6 +351,7 @@ button { font: inherit; color: inherit; }
       <label class="sound"><input type="checkbox" id="snd2" checked> 音效</label>
       <label class="sound"><input type="checkbox" id="vib2"> 震動</label>
       <label class="sound"><input type="checkbox" id="ast2" checked> 自動對準</label>
+      <label class="sound"><input type="checkbox" id="lin2" checked> 軌跡線</label>
       </div>
     </div>
   </div>
@@ -1125,6 +1128,78 @@ button { font: inherit; color: inherit; }
   // ---------------- ball, shadow, hints, effects ----------------
   const trail = [], fx = [];
   let shake = 0, netFlash = 0;
+  // ---------------- 球的軌跡線 ----------------
+  // 每一拍從擊球點開始的整條球路：顏色照旋轉，落台的地方有小圈，完美擊球外面多一層金光。
+  // 換人擊球後上一拍的線慢慢淡掉；得分後線先留著，看得出球最後飛去哪，下次發球才淡掉。
+  // ahead（虛線）：球接下來會飛的路，只畫飛向真人的球，而且只有會標準星的難度（diff.sweet）才有
+  const flights = [], FLIGHT_FADE = 0.9; // 秒
+  let linesOn = true;
+  try { if (localStorage.getItem('r11-lines') === '0') linesOn = false; } catch (e) { /* storage unavailable */ }
+  const liveFlight = () => { const L = flights[flights.length - 1]; return L && L.live ? L : null; };
+  function endFlights(old) { for (const L of flights) { L.live = false; if (old) L.old = true; } }
+  function startFlight(e) {
+    if (!linesOn) return;
+    const prev = liveFlight(), b = game.ball, sp = ballSpin(b), at = e.who === 'p' ? game.pad : isPvp() ? game.pad2 : game.robot;
+    endFlights(true);
+    flights.push({
+      pts: [[e.x, prev ? prev.pts[prev.pts.length - 1][1] : b.y, at.z]], marks: [], who: e.who, live: true, old: false, t: 0,
+      col: sp ? sp.col : '255,244,220', glow: e.perfect ? '255,214,102' : sp ? sp.mix || sp.col : '255,244,220', gold: !!e.perfect,
+      ahead: game.diff.sweet && (e.who === 'r' || isLocalPvp()) ? flightAhead(e.who) : null,
+    });
+    if (flights.length > 4) flights.shift();
+  }
+  function flightAhead(who) {
+    const s = Object.assign({}, game.ball), sg = who === 'r' ? 1 : -1, ev = [], out = [];
+    for (let k = 0, landed = 0; k < 360; k++) {
+      ev.length = 0; E.stepBall(s, 1 / 120, ev);
+      for (const q of ev) if (q.type === 'bounce' ? sg * q.z > 0 && landed++ : q.type !== 'netcord') return out;
+      if (sg * s.z > PAD.zMax) break;
+      if (k % 3 === 2) out.push([s.x, s.y, s.z]);
+    }
+    return out;
+  }
+  function trackFlight(dt) {
+    const b = game.ball, L = liveFlight();
+    if (L && L.pts.length < 300) {
+      const q = L.pts[L.pts.length - 1];
+      if (Math.hypot(b.x - q[0], b.y - q[1], b.z - q[2]) > 0.03) L.pts.push([b.x, b.y, b.z]);
+    }
+    for (let k = flights.length - 1; k >= 0; k--) if (flights[k].old && ((flights[k].t += dt) >= FLIGHT_FADE || reduced)) flights.splice(k, 1);
+  }
+  // part：-1 網子後面那段（先畫，網子會蓋在上面）、1 網子前面那段、0 全部（俯視鏡頭）
+  function drawFlights(part) {
+    const seen = (P) => P.s > 0 && P.s < f * 3, side = (z) => !part || (z < 0 ? -1 : 1) === part, k0 = isLocalPvp() ? 0.013 : 0.011;
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+    for (const L of flights) {
+      const n = L.pts.length, fade = L.old ? 1 - L.t / FLIGHT_FADE : 1, P = L.pts.map((q) => proj(q[0], q[1], q[2]));
+      for (let i = 1; i < n;) { // 每 8 點一段：越靠近球越亮，越遠的地方線越細
+        let pen = false, s = 0;
+        ctx.beginPath();
+        for (const end = Math.min(n, i + 8); i < end; i++) {
+          if (!side(L.pts[i - 1][2] + L.pts[i][2]) || !seen(P[i - 1]) || !seen(P[i])) { pen = false; continue; }
+          if (!pen) ctx.moveTo(P[i - 1].x, P[i - 1].y);
+          ctx.lineTo(P[i].x, P[i].y); pen = true; s = P[i].s;
+        }
+        if (!s) continue;
+        const a = fade * (0.4 + 0.6 * (i / n)), w = clamp(k0 * s, 1.2, 3.4);
+        ctx.strokeStyle = `rgba(${L.glow},${(a * (L.gold ? 0.42 : 0.2)).toFixed(3)})`; ctx.lineWidth = w * (L.gold ? 4 : 3.2); ctx.stroke();
+        ctx.strokeStyle = `rgba(${L.col},${(a * 0.8).toFixed(3)})`; ctx.lineWidth = w; ctx.stroke();
+      }
+      ctx.strokeStyle = `rgba(${L.col},${(fade * 0.85).toFixed(3)})`; ctx.lineWidth = 1.5;
+      for (const [x, z] of L.marks) if (side(z)) { groundEllipse(ctx, x, 0.002, z, 0.034); ctx.stroke(); }
+      if (!L.live || !L.ahead) continue;
+      // 虛線只畫球還沒飛到的地方，畫到準星（退台時是球拍會碰到球的地方）為止
+      const sg = L.who === 'r' ? 1 : -1, rp = sg > 0 ? game.pad : game.pad2, sw = Math.abs(rp.z) < HZ + E.FAR.far ? game.sweet : rp.aim;
+      const from = sg * game.ball.z + 0.06, to = sw ? sg * sw.z + 0.03 : PAD.zMax;
+      ctx.fillStyle = `rgba(${L.col},0.85)`; ctx.beginPath();
+      for (const q of L.ahead) {
+        if (sg * q[2] < from || sg * q[2] > to || !side(q[2])) continue;
+        const D = proj(q[0], q[1], q[2]), r = Math.max(1.7, 0.009 * D.s);
+        if (seen(D)) { ctx.moveTo(D.x + r, D.y); ctx.arc(D.x, D.y, r, 0, Math.PI * 2); }
+      }
+      ctx.fill();
+    }
+  }
   function drawShadow() {
     const b = game.ball;
     const onTable = Math.abs(b.x) <= HX && Math.abs(b.z) <= HZ && b.y >= -0.005;
@@ -1312,12 +1387,15 @@ button { font: inherit; color: inherit; }
       { z: -0.5, d: () => drawPlayer(game.pad, now, PL, true) },
       { z: -0.5, d: () => drawPlayer(game.pad2, now, PL2, true) },
       { z: NET_H * 0.5, d: drawNetLayer },
+      { z: NET_H * 0.5 + 0.001, d: () => drawFlights(0) },
       { z: game.pad.y, d: () => drawPaddleTop(game.pad, 'p') },
       { z: game.pad2.y, d: () => drawPaddleTop(game.pad2, 'r') },
       { z: game.ball.y, d: drawBall },
     ] : [
       { z: game.ball.z > 0 ? 99 : game.ball.z + 0.001, d: drawBall }, // past the net the ball is drawn over the player so it never disappears
+      { z: -99, d: () => drawFlights(-1) },
       { z: 0, d: drawNetLayer },
+      { z: 0.001, d: () => drawFlights(1) },
       { z: game.pad.body.z, d: () => drawPlayer(game.pad, now) },
     ];
     items.sort((a, b) => a.z - b.z);
@@ -1583,7 +1661,7 @@ button { font: inherit; color: inherit; }
   }
   function onServeReady(e) {
     setServer(e.server);
-    trail.length = 0;
+    trail.length = 0; endFlights(true);
     if (e.initial && game.match.gameNo > 1) { // 新的一局
       resetHud(); queued = null;
       const m = game.match, decider = m.games.p === gamesToWin() - 1 && m.games.r === gamesToWin() - 1;
@@ -1645,16 +1723,27 @@ button { font: inherit; color: inherit; }
           sparks(b.x, b.y, b.z, e.type === 'edge' ? '#c9b89a' : e.who === 'p' ? '#ffb627' : '#3ee6cf', e.type === 'smash' ? 14 : 6, e.type === 'smash' ? 1.5 : 1);
           // 擊球後不再跳出球種名稱或時機的文字（畫面比較乾淨），完美時機用光點和音效表示
           if (e.type === 'smash') shake = human ? (pvp ? 0.8 : 1) : 0.6;
+          startFlight(e);
           break;
         }
-        case 'bounce': Sound.bounce(pan(e.x), e.speed, e.z); fx.push({ kind: 'ring', x: e.x, z: e.z, t: 0 }); break;
+        case 'bounce': {
+          Sound.bounce(pan(e.x), e.speed, e.z); fx.push({ kind: 'ring', x: e.x, z: e.z, t: 0 });
+          const L = liveFlight();
+          if (L) { L.pts.push([e.x, E.R, e.z]); L.marks.push([e.x, e.z]); }
+          break;
+        }
         case 'net': Sound.net(); netFlash = 1; break;
         case 'tableSide': Sound.tableSide(pan(e.x)); break;
-        case 'netcord': Sound.netcord(); netFlash = 1; if (e.live) callout('擦網！'); break;
+        case 'netcord': {
+          Sound.netcord(); netFlash = 1; if (e.live) callout('擦網！');
+          const L = liveFlight();
+          if (L && L.ahead) L.ahead = flightAhead(L.who); // 擦網後球路變了，虛線重算
+          break;
+        }
         case 'floor': Sound.floor(e.speed); break;
         case 'toss': Sound.toss(); break;
-        case 'point': onPoint(e); break;
-        case 'let': banner('擦網重發', '發球擦網後落在對面，這球重發', '', 1300); break;
+        case 'point': trackFlight(0); endFlights(false); onPoint(e); break;
+        case 'let': endFlights(true); banner('擦網重發', '發球擦網後落在對面，這球重發', '', 1300); break;
         case 'serveReady': onServeReady(e); break;
         case 'gameEnd': onGameEnd(e); break;
         case 'gameover': onGameOver(e); saveGameRecord(); if (demo) setTimeout(() => { if (demo) start(); }, 4000); break;
@@ -1823,6 +1912,11 @@ button { font: inherit; color: inherit; }
     assistOn = on; $('ast1').checked = on; $('ast2').checked = on;
     if (save) { try { localStorage.setItem('r11-assist', on ? '1' : '0'); } catch (e) { /* ignore */ } }
   }
+  function setLines(on, save) {
+    linesOn = on; $('lin1').checked = on; $('lin2').checked = on;
+    if (!on) flights.length = 0;
+    if (save) { try { localStorage.setItem('r11-lines', on ? '1' : '0'); } catch (e) { /* ignore */ } }
+  }
   function setVibe(on, save) {
     vibeOn = on; $('vib1').checked = on; $('vib2').checked = on;
     if (save) { try { localStorage.setItem('r11-vibe', on ? '1' : '0'); } catch (e) { /* ignore */ } }
@@ -1897,7 +1991,7 @@ button { font: inherit; color: inherit; }
     input.tx = 0; input.tz = PAD.restZ; game.pad.tx = 0; game.pad.tz = PAD.restZ;
     input2.tx = 0; input2.tz = -PAD.restZ; game.pad2.tx = 0; game.pad2.tz = -PAD.restZ;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    running = true; paused = false; pointsPlayed = 0; trail.length = 0; fx.length = 0; queued = null;
+    running = true; paused = false; pointsPlayed = 0; trail.length = 0; flights.length = 0; fx.length = 0; queued = null;
     $('menu').hidden = true; $('pauseMenu').hidden = true; $('endMenu').hidden = true; $('banner').hidden = true;
     gameEl.classList.add('playing');
     setPauseNote('');
@@ -1955,6 +2049,7 @@ button { font: inherit; color: inherit; }
   for (const id of ['snd1', 'snd2']) $(id).addEventListener('change', (e) => { if (e.target.checked) { Sound.init(); Sound.click(); } });
   for (const id of ['vib1', 'vib2']) $(id).addEventListener('change', (e) => { setVibe(e.target.checked, true); buzz(BUZZ.drive); });
   for (const id of ['ast1', 'ast2']) $(id).addEventListener('change', (e) => setAssist(e.target.checked, true));
+  for (const id of ['lin1', 'lin2']) $(id).addEventListener('change', (e) => setLines(e.target.checked, true));
   // every button ticks softly, except 發球 (the toss sound already answers it)
   gameEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && b.id !== 'bServe') { Sound.init(); Sound.click(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
@@ -2233,6 +2328,7 @@ button { font: inherit; color: inherit; }
       const b = game.ball;
       if ((game.phase === 'rally' || game.phase === 'serve') && Math.hypot(b.vx, b.vz) > 1) { trail.push([b.x, b.y, b.z]); if (trail.length > 7) trail.shift(); }
       else if (trail.length) trail.shift();
+      trackFlight(dt);
     } else if (!running) {
       game.robot.x = Math.sin(now / 1600) * 0.25; game.robot.y = 0.22 + Math.sin(now / 700) * 0.03;
       game.pad.x += (input.tx - game.pad.x) * 0.2; game.pad.z += (input.tz - game.pad.z) * 0.2;
@@ -2413,7 +2509,7 @@ button { font: inherit; color: inherit; }
     // engine.js 沒有的難度（例如瀏覽器還拿著舊的 engine.js）就不顯示，免得選了卻變成普通
     for (const b of $('diffs').querySelectorAll('button')) b.hidden = !E.DIFFS[b.dataset.diff];
     setDiff(diffKey); setSound(soundOn); setSkin(skinId, false); setMode(modeKey); setBestOf(bestOf);
-    setVibe(vibeOn, false); setAssist(assistOn, false);
+    setVibe(vibeOn, false); setAssist(assistOn, false); setLines(linesOn, false);
     if (roomParam) { $('joinCode').value = roomParam; setLobby('idle', `按「加入房間」進入房間 ${roomParam}`); }
     if (!canVibrate) for (const id of ['vib1', 'vib2']) $(id).closest('label').hidden = true;
     new ResizeObserver(resize).observe(gameEl);
