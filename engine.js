@@ -34,6 +34,7 @@
   const PAD_HIST = 0.4; // 記住拍子最近幾秒的路徑，用來判斷引拍
   const SUB = 1 / 500;
   // zMax：最遠可以退到端線後面約 2.5 公尺（中遠台）；serveZ：發球時拿球的位置最遠到這裡（再遠第一跳會落不到自己這邊）
+  const HIT_DZ = 0.075; // 球在拍子前後多少公尺內算碰到（index.html 的揮拍動作也用它倒數）
   const PAD = { xMin: -1.25, xMax: 1.25, zMin: 0.9, zMax: 3.9, restZ: 1.62, serveZ: 2.05 };
   // zDeep：R-11 平常最遠退到這裡；zFar：被兇的拉球壓著打時，退台最遠退到這裡
   const ROB = { zRest: -1.62, zDeep: -1.85, zFar: -3.3, xMax: 1.0, xFar: 1.7 }; // xFar：退台時左右可以跑到多遠（側旋拉球離桌越遠偏越多）
@@ -630,13 +631,13 @@
     const b = g.ball;
     if (g.hitter === 'r' && b.vz > 0) {
       const p = g.pad;
-      if (Math.abs(b.z - p.z) < 0.075 && Math.abs(b.x - p.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g);
+      if (Math.abs(b.z - p.z) < HIT_DZ && Math.abs(b.x - p.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g);
     } else if (g.hitter === 'p' && b.vz < 0 && g.mode === 'pvp') {
       const q = g.pad2;
-      if (Math.abs(b.z - q.z) < 0.075 && Math.abs(b.x - q.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g, 'r');
+      if (Math.abs(b.z - q.z) < HIT_DZ && Math.abs(b.x - q.x) < g.diff.pReach + SPINFX.edgeW && b.y > lowest(b) && b.y < 0.9) playerHit(g, 'r');
     } else if (g.hitter === 'p' && b.vz < 0) {
       const r = g.robot;
-      if (Math.abs(b.z - r.z) < 0.075 && Math.abs(b.x - r.x) < g.diff.rReach && b.y > lowest(b) && b.y < 0.9) robotHit(g);
+      if (Math.abs(b.z - r.z) < HIT_DZ && Math.abs(b.x - r.x) < g.diff.rReach && b.y > lowest(b) && b.y < 0.9) robotHit(g);
     }
   }
 
@@ -888,6 +889,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, edgeMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, HIT_DZ, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, edgeMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);
