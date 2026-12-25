@@ -64,15 +64,16 @@
   // pull：開著自動對準時，站的位置離完美時機的範圍只差這麼多公尺，球拍就直接帶進去
   // rFar：玩家打上旋長球過來時，R-11 主動退台拉球的機率（玩家也在後面時它會留在後面對拉）
   // rErr：不管來球怎樣都會有的失誤率（白送的分）；rErrK：被扣殺、打到拍子邊邊、接到完美擊球時多出的失誤率（玩家逼出來的）
-  //   極難的 rErr、rSpinErr 很小、rErrK 反而比困難大：R-11 幾乎不送分，但是扣殺還是得得到分，不會變成打不穿的牆
-  // 極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
-  //   smashY：球彈多高就會扣殺（預設 0.3 公尺）；farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）；
+  //   困難、極難的 rErr、rSpinErr 很小、rErrK 沒有跟著變小：R-11 幾乎不送分，但是扣殺還是得得到分，不會變成打不穿的牆
+  // 困難和極難才有：attack：一般回球改成兇的拉球（主動進攻）的機率，對方拉上旋過來時再多一半（反拉）；
+  //   smashY：球彈多高就會扣殺（預設 0.3 公尺，但大家的回球又快又平，R-11 擊球時球高大多只有 0.15～0.25）
+  // 極難才有：farFast：退台拉球的飛行時間再乘這個（反拉更快更兇）；
   //   wide：打玩家反方向時離中線多遠（公尺，預設 0.35～0.62）；玩家退台時不用這個
   // spin：R-11 一般回球帶旋轉的機率；spinMax：它打出的最強旋轉；rSpinErr：接到旋轉球時多出的失誤率
   const DIFFS = {
     easy: { key: 'easy', name: '簡單', ts: 0.55, pReach: 0.24, rReach: 0.15, rSpeed: 1.45, rZ: 0.8, rReact: 0.24, rNoise: 0.07, rErr: 0.12, rErrK: 0.26, rTf: [0.52, 0.6], spread: 0.3, corner: 0, smash: 0.03, drop: 0, rZmin: -1.0, spin: 0.08, spinMax: 0.5, rSpinErr: 0.3, rFar: 0, hint: true, perfect: 0.115, pull: 0.2, sweet: true },
     normal: { key: 'normal', name: '普通', ts: 0.65, pReach: 0.2, rReach: 0.16, rSpeed: 2.0, rZ: 0.75, rReact: 0.16, rNoise: 0.035, rErr: 0.06, rErrK: 0.2, rTf: [0.43, 0.5], spread: 0.45, corner: 0.4, smash: 0.25, drop: 0.06, rZmin: -0.95, spin: 0.3, spinMax: 0.75, rSpinErr: 0.2, rFar: 0.15, hint: false, perfect: 0.085, pull: 0.16, sweet: true },
-    hard: { key: 'hard', name: '困難', ts: 0.74, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.03, rErrK: 0.14, rTf: [0.355, 0.43], spread: 0.6, corner: 0.8, smash: 0.55, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.09, rFar: 0.3, hint: false, perfect: 0.06, pull: 0.12, sweet: false },
+    hard: { key: 'hard', name: '困難', ts: 0.77, pReach: 0.185, rReach: 0.17, rSpeed: 2.7, rZ: 0.7, rReact: 0.1, rNoise: 0.015, rErr: 0.01, rErrK: 0.15, rTf: [0.34, 0.41], spread: 0.6, corner: 0.88, smash: 0.7, drop: 0.12, rZmin: -0.9, spin: 0.55, spinMax: 1.0, rSpinErr: 0.04, rFar: 0.3, attack: 0.45, smashY: 0.2, hint: false, perfect: 0.06, pull: 0.12, sweet: false },
     expert: { key: 'expert', name: '極難', ts: 0.8, pReach: 0.18, rReach: 0.18, rSpeed: 3.1, rZ: 0.75, rReact: 0.07, rNoise: 0.01, rErr: 0.004, rErrK: 0.16, rTf: [0.335, 0.4], spread: 0.66, corner: 0.9, wide: [0.4, 0.64], smash: 0.8, drop: 0.12, rZmin: -0.85, spin: 0.7, spinMax: 1.0, rSpinErr: 0.02, rFar: 0.6, attack: 0.7, smashY: 0.2, farFast: 0.85, hint: false, perfect: 0.05, pull: 0.08, sweet: false },
   };
 

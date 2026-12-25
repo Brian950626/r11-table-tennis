@@ -25,7 +25,7 @@ function playGame(diff, seed, robotStyle) {
 }
 
 let fails = 0;
-const botPts = { hard: 0, expert: 0 }, allPts = { hard: 0, expert: 0 }; // 所有造型加起來
+const botPts = {}, allPts = {}; // 每個難度，所有造型加起來
 const ok = (cond, msg) => { console.log((cond ? '  通過  ' : '  失敗  ') + msg); if (!cond) fails++; };
 for (const skin of SK.list) {
   const style = E.STYLES[skin.style];
@@ -42,7 +42,7 @@ for (const skin of SK.list) {
     }
     // 看 R-11 拿到的分數比例：困難以上 R-11 幾乎每局都贏，只看分數會卡在 11 分上不去
     robotPts[diff] = pr / Math.max(1, pp + pr); spinRate[diff] = rSpin / Math.max(1, rHits);
-    if (diff in botPts) { botPts[diff] += pp; allPts[diff] += pp + pr; }
+    botPts[diff] = (botPts[diff] || 0) + pp; allPts[diff] = (allPts[diff] || 0) + pp + pr;
     const nm = E.DIFFS[diff].name;
     console.log(`  ${nm}：測試機器人 ${pp} 分、R-11 ${pr} 分（${Math.round(robotPts[diff] * 100)}%），最長回合 ${longest} 拍，R-11 打旋轉球 ${Math.round(spinRate[diff] * 100)}%`);
     ok(unfinished === 0, `${nm} 20 局都正常打完`);
@@ -51,8 +51,10 @@ for (const skin of SK.list) {
   ok(robotPts.easy < robotPts.normal && robotPts.normal < robotPts.hard && robotPts.hard < robotPts.expert, `${skin.title}：難度越高，R-11 拿的分數比例越高`);
   ok(spinRate.easy < spinRate.normal && spinRate.normal < spinRate.hard && spinRate.hard < spinRate.expert, `${skin.title}：難度越高，R-11 越常打旋轉球`);
 }
-const bH = botPts.hard / allPts.hard, bE = botPts.expert / allPts.expert;
 console.log('全部造型加起來');
-ok(bE < bH * 0.45, `極難比困難明顯難很多：測試機器人拿到的分數比例 ${Math.round(bH * 100)}% → ${Math.round(bE * 100)}%`);
+const share = (d) => botPts[d] / allPts[d], pc = (v) => Math.round(v * 100) + '%';
+// 困難和極難都要比前一級明顯難，不能只差一點點
+ok(share('hard') < share('normal') * 0.45, `困難比普通明顯難：測試機器人拿到的分數比例 ${pc(share('normal'))} → ${pc(share('hard'))}`);
+ok(share('expert') < share('hard') * 0.65, `極難比困難明顯難：測試機器人拿到的分數比例 ${pc(share('hard'))} → ${pc(share('expert'))}`);
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);

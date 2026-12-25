@@ -326,7 +326,7 @@ for (const z of [1.0, 2.4]) {
   ok(on.types.smash > 0 && on.types.loop > 0 && (on.types.chop || 0) > 0, `開著自動對準，前後揮一樣打得出扣殺、拉球、下旋（${JSON.stringify(on.types)}）`);
 }
 
-console.log('極難的 R-11');
+console.log('困難、極難的 R-11');
 {
   // 讓 R-11 在同樣的情況下打很多拍，數它失誤、扣殺、拉球各幾次，打到玩家反方向時離中線多遠
   const shots = (diff, o) => {
@@ -344,16 +344,21 @@ console.log('極難的 R-11');
     return { rate: (t) => (num[t] || 0) / n, away: away.reduce((a, b) => a + b, 0) / Math.max(1, away.length), widest: Math.max(...away) };
   };
   const pct = (v) => (v * 100).toFixed(1) + '%';
-  const plain = shots('expert').rate('error'), smashed = shots('expert', { from: 'smash', top: 1 }).rate('error');
-  ok(plain < 0.02, `接一般的回球很少自己失誤，不會白送分（${pct(plain)}）`);
-  ok(smashed > 0.1 && smashed > plain * 5, `被扣殺時還是常常失誤：要主動打出好球才拿得到分（${pct(smashed)}）`);
+  for (const [d, nm, most] of [['hard', '困難', 0.035], ['expert', '極難', 0.02]]) {
+    const plain = shots(d).rate('error'), smashed = shots(d, { from: 'smash', top: 1 }).rate('error');
+    ok(plain < most, `${nm}：接一般的回球很少自己失誤，不會白送分（${pct(plain)}）`);
+    ok(smashed > 0.1 && smashed > plain * 4, `${nm}：被扣殺時還是常常失誤，要主動打出好球才拿得到分（${pct(smashed)}）`);
+  }
   const wE = shots('expert', { px: 0.3 }), wH = shots('hard', { px: 0.3 });
-  ok(wE.away > wH.away + 0.02, `把玩家拉得比困難更開（往反方向打，平均離中線 ${wH.away.toFixed(2)} → ${wE.away.toFixed(2)} 公尺）`);
+  ok(wE.away > wH.away + 0.02, `極難把玩家拉得比困難更開（往反方向打，平均離中線 ${wH.away.toFixed(2)} → ${wE.away.toFixed(2)} 公尺）`);
   ok(wE.widest < E.HX - 0.05, `再開也都打在桌上（最開 ${wE.widest.toFixed(2)} 公尺，桌邊 ${E.HX}）`);
-  const high = shots('expert', { y: 0.21 }).rate('smash');
-  ok(high > 0.7, `稍微高一點的球（21 公分）多半直接扣殺（${pct(high)}）`);
-  const loop = shots('expert', { top: 0 }).rate('loop');
-  ok(loop > 0.72, `沒有旋轉的普通球也多半主動拉上旋（${pct(loop)}）`);
+  // 大家的回球又快又平，R-11 擊球時球高大多在 15～25 公分：扣殺的門檻太高，就等於從來不扣
+  const [hN, hH, hE] = ['normal', 'hard', 'expert'].map((d) => shots(d, { y: 0.21 }).rate('smash'));
+  ok(hH > 0.6, `困難：稍微高一點的球（21 公分）多半直接扣殺（${pct(hH)}）`);
+  ok(hE > 0.7 && hE > hH && hH > hN, `越難越常扣稍微高一點的球（普通 ${pct(hN)} → 困難 ${pct(hH)} → 極難 ${pct(hE)}）`);
+  const [lN, lH, lE] = ['normal', 'hard', 'expert'].map((d) => shots(d, { top: 0 }).rate('loop'));
+  ok(lH > 0.45, `困難：沒有旋轉的普通球，將近一半會主動拉上旋（${pct(lH)}）`);
+  ok(lE > 0.72 && lE > lH && lH > lN, `越難越常主動拉上旋（普通 ${pct(lN)} → 困難 ${pct(lH)} → 極難 ${pct(lE)}）`);
 }
 
 console.log('R-11 退台');

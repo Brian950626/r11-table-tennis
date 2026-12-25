@@ -414,7 +414,7 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js?v=c45c643c"></script>
+<script src="engine.js?v=573c6acd"></script>
 <script src="bot.js?v=6a405978"></script>
 <script src="skins.js?v=346e35dd"></script>
 <script src="records.js?v=1b61fa43"></script>
@@ -1798,7 +1798,7 @@ button { font: inherit; color: inherit; }
       $('stLong').textContent = game.longest; $('stSmash').textContent = game.smashWins; $('stHits').textContent = game.perfects.p;
       $('endNote').textContent = win
         ? (game.diff.key === 'expert' ? '連極難的 R-11 都擋不住你，太強了！' : game.diff.key === 'hard' ? '連困難的 R-11 都擋不住你，試試極難吧。' : '可以挑戰更高的難度了。')
-        : game.diff.key === 'expert' ? '極難的 R-11 很少自己失誤，等高球扣殺最容易逼它失誤。' : '多用左右移動把球打到 R-11 的兩邊，等高球再扣殺。';
+        : game.diff.key === 'expert' || game.diff.key === 'hard' ? `${game.diff.name}的 R-11 很少自己失誤，等高球扣殺最容易逼它失誤。` : '多用左右移動把球打到 R-11 的兩邊，等高球再扣殺。';
       if (isPvp() && net.role) {
         const m = game.match, multi = m.bestOf > 1;
         $('endKicker').textContent = multi ? `連線對戰 · ${BEST_NAME[m.bestOf]} · ${game.diff.name}` : `連線對戰 · ${game.diff.name}`;
