@@ -275,6 +275,17 @@ for (const z of [1.0, 2.4]) {
   g.pad.tz = g.pad.z = sw.z;
   const r0 = E.receiveZ(g, 'p');
   ok(Math.abs(r0.z - sw.z) < 0.03, `站在最佳擊球點附近：自動對準不動（${r0.z.toFixed(2)}）`);
+  // 站得差一點（DIFFS.pull 公尺以內）：直接帶進完美時機的範圍；站得差很多：只帶到打得到的地方，不會自動變完美
+  const tauAt = (x, z) => { const s = Object.assign({}, x.ball), ev = []; let b = false; for (let i = 0; i < 4000; i++) { ev.length = 0; E.stepBall(s, 1 / 1000, ev); if (ev.some((e) => e.type === 'bounce')) b = true; if (b && s.z >= z) return E.timingOf(x, s).tau; } return 9; };
+  const pulled = [], notFar = [];
+  for (const d of ['easy', 'normal', 'hard', 'expert']) {
+    const x = E.createGame(d, {}); x.phase = 'rally'; x.hitter = 'r'; Object.assign(x.ball, g.ball);
+    let edge = sw.z; while (Math.abs(tauAt(x, edge)) <= x.diff.perfect) edge -= 0.01; // 完美範圍最前面在哪裡
+    x.pad.tz = edge - x.diff.pull * 0.4; pulled.push(Math.abs(tauAt(x, E.receiveZ(x, 'p').z)) < x.diff.perfect);
+    x.pad.tz = edge - x.diff.pull * 3; notFar.push(Math.abs(tauAt(x, E.receiveZ(x, 'p').z)) > x.diff.perfect);
+  }
+  ok(pulled.every(Boolean), '站得只差一點：四種難度，自動對準都把球拍帶進完美時機的範圍');
+  ok(notFar.every(Boolean), '站得差很多：只帶到打得到的地方，要完美還是得自己站對');
   g.pad.tz = g.pad.z = Math.max(E.PAD.zMin, bo.z - 0.3);
   const r = E.receiveZ(g, 'p');
   ok(r.z > bo.z && r.z < sw.z, `站在落點前面（${g.pad.z.toFixed(2)}）打不到：往後移到打得到的地方（${r.z.toFixed(2)}，落點 ${bo.z.toFixed(2)}、最佳擊球點 ${sw.z.toFixed(2)}）`);
