@@ -2866,7 +2866,8 @@ button { font: inherit; color: inherit; }
   // ---------------- 新版本提醒 ----------------
   // 網頁開著時不會自己換成新版，瀏覽器也可能拿出 10 分鐘內的舊網頁。選單、暫停、結束畫面開著時，隔一陣子抓一次 index.html 來比，
   // 網站上的比較新、內容也不一樣，就顯示 #bNew（什麼時候看得到、放在哪裡寫在 CSS 的 .new-ver）。比賽中不抓。
-  const NEWVER = { first: 2000, every: 120000 }; // 打開網頁多久後看第一次、之後多久看一次（毫秒）
+  // 毫秒。first、every：打開網頁多久後看第一次、之後多久看一次　slack：GitHub 同一次上線，不同伺服器的更新時間會差幾秒
+  const NEWVER = { first: 2000, every: 120000, slack: 20000 };
   // 正在跑的這一份：CSS、這段主程式、各個 .js 的版本號（3D 模型的寫在主程式裡）。要在載入當下記，currentScript 之後就拿不到
   const ownCode = [$('css'), document.currentScript], ownJs = [...document.scripts].map((s) => s.getAttribute('src') || '').filter((s) => /^[\w-]+\.js\?v=/.test(s));
   let pageAt = Date.now() - NEWVER.every + NEWVER.first, pageSeen = '', pageNew = false;
@@ -2880,7 +2881,7 @@ button { font: inherit; color: inherit; }
     pageAt = Date.now();
     try {
       const { text, at } = await fetchPage();
-      if (!text.includes('id="game"') || at < Date.parse(document.lastModified)) return; // 不是這個遊戲（Wi-Fi 登入頁），或還沒換新的伺服器
+      if (!text.includes('id="game"') || at < Date.parse(document.lastModified) - NEWVER.slack) return; // 不是這個遊戲（Wi-Fi 登入頁），或還沒換新的伺服器
       pageNew = (!!pageSeen && pageSeen !== text) || !ownCode.map((e) => e.textContent).concat(ownJs).every((s) => text.includes(s));
       pageSeen = text;
     } catch (e) { /* 沒有網路，下次再看 */ }
