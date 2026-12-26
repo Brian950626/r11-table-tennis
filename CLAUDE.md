@@ -5,9 +5,10 @@
 ## 指令
 
 - `npm test`：跑全部測試（需要 Node.js 18 以上，不用 `npm install`）
-- 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`、`node cache.test.js`
+- 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`、`node view3d.test.js`、`node cache.test.js`
 - 看畫面：用瀏覽器打開 `index.html`，不需要伺服器
 - 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）；`index.html?demo=far` 會常常退台對拉
+- 重做 3D 模型（只有改了 `models/*.py` 才需要）：`python models/build.py [造型]`，再跑 `node cache.test.js --fix`；要先裝的東西寫在 `models/build.py` 最上面
 - 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
 
 ## 檔案分工
@@ -21,7 +22,10 @@
 | `compare.js` | 自動對打數據比較：回合長度、球種、球速、過網高度、落點、擊球離端線多遠 |
 | `online.js` | 連線對戰的資料（掛在 `window.R11Online`）：房主的快照、轉成加入者視角、檢查對方送來的資料。**不能碰 DOM 也不碰網路**，`online.test.js` 會直接 `require` 它 |
 | `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）；CSS 和主程式都在這個檔案裡 |
-| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、快取版本號七組測試 |
+| `view3d.js` | 3D 畫面：用 WebGL2 把 `models/` 的模型畫出來（掛在 `window.R11View3D`）。前半（鏡頭、骨架、會飄的頭髮）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；後半的 `create()` 才用到畫布 |
+| `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍、共用的身體和玩家；每個造型一個檔案，選到才下載 |
+| `models/*.py` | 做模型的程式（Blender 的 `bpy`）：`cast.py` 每個造型的頭髮和衣服、`people.py` 共用的身體和衣服頭髮的做法、`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js` |
+| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面、快取版本號八組測試 |
 | `.github/workflows/test.yml` | push 到 `main` 和每個 Pull Request 都會自動跑 `npm test` |
 
 ## 座標
@@ -50,12 +54,29 @@
   - 左上角的標籤（連線、球速、延遲）用 `setTag` 一項一個 span：寬的畫面連成一行，手機直拿（540px 以下）一行一項，不然會蓋到比分牌。要多放東西，先確認 360px 寬放得下。
 - `skins.js` 用公分：y 朝下，原點在角色中心線的桌面高度。頭中心約在 y = -66，任何東西都不能畫到 y = -104 以上（會被計分板擋到，`skins.test.js` 會檢查）。
 
+## 3D 畫面
+
+- 選單的「3D 畫面」（`localStorage` 的 `r11-3d`，預設開）只換「怎麼畫」：物理、操控、鏡頭（`proj`）、姿勢（`playerPose`）都跟 2D 共用，兩邊會一起變。3D 畫在下面的 `#gl`，準星、落點圈、火花、表情效果照樣畫在上面的 `#cv`，所以 3D 的鏡頭要跟 `proj()` 一模一樣（`view3d.test.js` 會檢查）。
+- **原本的 2D 畫面要留著**：模型下載好之前、瀏覽器不支援 WebGL2、下載失敗、顯示環境一直中斷（`lost3d`，手機切到別的 App 再回來很常見，前三次會自己重開）、這台裝置太慢（`watch3d` 先降解析度，還是不到 24 格就換回 2D 並記住）都會用到，使用者也可以自己關。新功能兩種畫面都要做、都要看過。
+- 改 `drawOpponent`、`drawPlayer` 或 `skins.js` 的頭髮衣服只影響 2D（和選單的小圖），3D 的在 `models/cast.py`。臉是共用的：`skins.js` 的 `drawFace` 畫在貼圖上再貼到模型，貼圖只裝得下 x ±13.5、y -84～-48；閃光、冒汗、「z」用 `drawMood` 畫在旁邊。
+- 每個造型都要有 3D 模型（`cache.test.js` 會檢查）。三角形數量和檔案大小的上限在 `view3d.test.js` 的 `LIMIT`，手機才跑得動。
+- 骨頭的順序在 `models/people.py` 和 `view3d.js` 的 `BONES` 各寫一份，要一樣。馬尾、辮子、圍巾、尾巴用 `chain()` 另外加：`bend` 是最多甩幾度（太大會繞到脖子前面），「減少動態效果」時不晃。
+- 看得到球最重要：玩家擋住球桌的部分會變透明（`view3d.js` 的 `GHOST`、`render3d` 的 `ghost`），球過網後一定蓋在玩家上面（`ball.over`）。
+- 看得到自己的球拍一樣重要（鏡頭在背後，照姿勢直接擺，大半時間會被身體擋住或側成一條線）：
+  - 身體擋住球拍時看穿：`toon()` 先畫球拍和持拍的前臂（`armLast` 把這段三角形排在最後面），身體再蓋上去，球拍周圍是透明的（著色器的 `hole()`、`uPad`）。
+  - 拍面不會側成一條線：`poseBones` 收到鏡頭的位置（`eye`）時，`showPaddle` 把球拍轉過來，至少看得到 `SEE` 的寬度，拍柄順著前臂；拍面中心不動，所以不影響擊球的位置。R-11 也是。兩人俯視不給 `eye`（球拍是 `drawPaddleTop` 畫的）。
+  - 膠皮是不吃光影的純色（`models/arena.py` 的 `PLAIN`），一直看得出是紅面還是黑面；自己的球拍邊緣是亮的（`uTape`）。
+- 畫面上的球拍不會沉進球桌（`playerPose` 裡 `T.y` 的下限，2D 也一樣），引擎裡球拍的高度不影響擊球判定。`view3d.test.js` 會真的打幾局，每一格檢查 `playerPose`。
+- 角色像高中生，衣服維持一般運動服：裙子裡面一定要有短褲（`under_shorts`）。
+- `index.html` 裡 `sp`、`cp`、`f`、`cx0`、`cy0` 是鏡頭的變數，畫面的程式不要用同名的區域變數蓋掉。
+
 ## 規定
 
 - 不要加框架、建置工具或 npm 套件；真的需要，先開 Issue 討論。
   - 唯一的例外是連線對戰用的 PeerJS（Issue #11 討論後同意）：從 cdnjs 載入、鎖定版本並加 `integrity`，只在按「建立房間」或「加入房間」時才載入。換版本要一起更新 `index.html` 的 `PEER_SRC` 和 `PEER_SRI`。
+  - 3D 也沒有用函式庫（`view3d.js` 直接用 WebGL2）。Blender 只在改模型的時候用，做好的 `models/*.js` 直接放在網站上，遊戲本身還是沒有建置步驟。
 - 從另一台裝置收到的資料都不能直接相信：數字要檢查、事件只留認得的欄位（`online.js` 的 `cleanEvent`、`readInput`），顯示文字一律用 `textContent`。
-- 不要用 `<script type="module">` 或 `import`：用 `file://` 打開 `index.html` 時瀏覽器會擋 ES module。照現在的寫法，每個 .js 包成立即執行的函式，在瀏覽器掛到 `window`（`PingPong`、`R11Skins`、`R11Records`、`R11Online`），在 Node 用 `module.exports`。
+- 不要用 `<script type="module">` 或 `import`：用 `file://` 打開 `index.html` 時瀏覽器會擋 ES module。照現在的寫法，每個 .js 包成立即執行的函式，在瀏覽器掛到 `window`（`PingPong`、`R11Skins`、`R11Records`、`R11Online`、`R11View3D`、`R11Models`），在 Node 用 `module.exports`。
 - 畫面上的文字一律用繁體中文（台灣用語）。
 - `localStorage` 的讀寫都要包在 `try/catch` 裡，有些瀏覽器會擋。
 - 新動畫要尊重 `prefers-reduced-motion`（`index.html` 的 `reduced`、`skins.js` 的 `st.reduced`）：開啟時停止晃動或改成簡化版。
@@ -63,7 +84,7 @@
 - 遊戲規則要符合正式桌球：11 分且領先 2 分才贏；每 2 分換發，10:10 後每分換；發球要先彈自己這邊；發球擦網後落在對面要重發；擦到桌邊算好球（`stepBall` 判落台時桌面範圍多算一個球半徑 `R`）。桌子是厚 `TABLE_T` 的板子：球從桌面以下往桌子裡跑（端線、邊線外低低地打，或從桌底往上），`stepBall` 會讓它撞到側面或底面彈開（`tableSide` 事件），不會穿過去。多局制（`createGame` 的 `bestOf`：1、3、5）時，上一局先接發球的人下一局先發球。正式比賽每局還要換邊，但兩人共用一台裝置換邊沒有意義，所以不做。
 - 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」（看 R-11 拿到的分數比例，簡單 < 普通 < 困難 < 極難）都必須仍然成立，`selfplay.test.js` 會檢查。
 - 造型必須是原創設計，不要畫現有的動漫角色、髮型組合、制服、吉祥物或品牌圖案，這個遊戲會公開在網路上。
-- `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
+- `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。`models/*.js` 的版本號寫在 `MODELS`。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
 - 改完任何程式都要跑 `npm test`，全部通過才算完成。
 
 ## Git 流程

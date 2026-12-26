@@ -24,7 +24,9 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .game { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: var(--bg); }
-#cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#cv, #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#gl { visibility: hidden; }
+.game.is3d #gl { visibility: visible; } /* 3D 畫面在下面那層，上面的 #cv 只畫準星和特效 */
 .game.playing #cv { cursor: none; }
 
 .hud {
@@ -123,6 +125,7 @@ button { font: inherit; color: inherit; }
 .row > * { flex: 1 1 130px; }
 .sound { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); cursor: pointer; justify-self: start; }
 .sound input { width: 17px; height: 17px; accent-color: var(--accent); }
+.d3-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
 .toggles { display: flex; flex-wrap: wrap; gap: 8px 14px; }
 .result { display: grid; justify-items: center; gap: 6px; text-align: center; }
 .result-score { font-family: var(--f-num); font-weight: 800; font-size: 60px; line-height: 1; display: flex; gap: 16px; align-items: baseline; font-variant-numeric: tabular-nums; }
@@ -229,6 +232,7 @@ button { font: inherit; color: inherit; }
 </head>
 <body>
 <div class="game" id="game">
+  <canvas id="gl" aria-hidden="true"></canvas>
   <canvas id="cv" role="img" aria-label="桌球場：你在近端，對手 R-11 在遠端"></canvas>
 
   <div class="hud">
@@ -312,7 +316,9 @@ button { font: inherit; color: inherit; }
       <label class="sound"><input type="checkbox" id="vib1"> 震動</label>
       <label class="sound"><input type="checkbox" id="ast1" checked> 自動對準</label>
       <label class="sound"><input type="checkbox" id="lin1" checked> 軌跡線</label>
+      <label class="sound"><input type="checkbox" id="d31" checked> 3D 畫面</label>
       </div>
+      <p class="d3-note" id="d3Note1" role="status" hidden></p>
       <div class="howto-wrap">
       <p class="label">怎麼玩</p>
       <dl class="howto pvp-only">
@@ -328,6 +334,7 @@ button { font: inherit; color: inherit; }
         <div><dt>扣殺</dt><dd>擊球瞬間用力往前推。球要彈得夠高再扣，低球容易掛網。</dd></div>
         <div><dt>時機</dt><dd>球落台彈起來、快到最高點時打到＝<b>完美</b>：落點不會偏、球更快，來球的旋轉也不影響。簡單和普通會用準星標出最佳擊球點，往前或往後站到它附近；球外面出現亮圈時就是完美時機。</dd></div>
         <div><dt>軌跡線</dt><dd>每一拍都會畫出整條球路，顏色跟旋轉一樣，<b>完美</b>擊球外面多一層金光；得分後線會留到下次發球，看得出球最後飛去哪。簡單和普通還會用虛線畫出球接下來會飛的路。不想看可以關掉「軌跡線」。</dd></div>
+        <div><dt>3D 畫面</dt><dd>球場和人物都是 3D 模型，你擋住球桌和球拍的部分會變透明，才看得到球和自己的球拍。喜歡原本的畫面，或覺得卡，可以關掉「3D 畫面」；手機跑不動時也會自己換回去。</dd></div>
         <div><dt>擋球</dt><dd>拍子不動去擋快球：借來球的力量回去，比較穩，來球的旋轉卸掉一半。</dd></div>
         <div><dt>旋轉</dt><dd>擊球瞬間輕推＝上旋，落到對面桌上會加速往前衝；往後拉＝下旋，落台後會變慢，拉得越用力下旋越強。往右揮＝右側旋、往左揮＝左側旋（球往揮的方向彎），揮得越快越強。推得越快，球也飛得越快。</dd></div>
         <div><dt>打側面</dt><dd>球偏在拍子右邊＝摩擦到球的左側，球往右彎；偏在左邊＝摩擦到球的右側，球往左彎。跟揮拍方向相反的那一側，側旋會反過來。</dd></div>
@@ -359,7 +366,9 @@ button { font: inherit; color: inherit; }
       <label class="sound"><input type="checkbox" id="vib2"> 震動</label>
       <label class="sound"><input type="checkbox" id="ast2" checked> 自動對準</label>
       <label class="sound"><input type="checkbox" id="lin2" checked> 軌跡線</label>
+      <label class="sound"><input type="checkbox" id="d32" checked> 3D 畫面</label>
       </div>
+      <p class="d3-note" id="d3Note2" role="status" hidden></p>
     </div>
   </div>
 
@@ -423,9 +432,10 @@ button { font: inherit; color: inherit; }
 
 <script src="engine.js?v=32899409"></script>
 <script src="bot.js?v=6a405978"></script>
-<script src="skins.js?v=346e35dd"></script>
+<script src="skins.js?v=0d7b1e89"></script>
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
+<script src="view3d.js?v=5c7cb20d"></script>
 <script>
 (function () {
   'use strict';
@@ -546,7 +556,8 @@ button { font: inherit; color: inherit; }
     const b = game.pad.body, want = b ? clamp(b.z - 2.05, 0, 2.2) : 0;
     if (Math.abs(want - camOff) < 0.004) return;
     camOff += (want - camOff) * (1 - Math.exp(-dt * 6));
-    placeCamera(); buildArena(); buildTable(); buildNet(); // 背景、球桌、網子是預先畫好的，鏡頭動了要重畫
+    placeCamera();
+    if (!d3.live) { buildArena(); buildTable(); buildNet(); } // 背景、球桌、網子是預先畫好的，鏡頭動了要重畫
   }
 
   // ---------------- drawing helpers ----------------
@@ -873,7 +884,9 @@ button { font: inherit; color: inherit; }
     W = Math.max(1, r.width); H = Math.max(1, r.height); dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     builtTop = isLocalPvp();
-    fitCamera(); buildStill(); buildArena(); buildTable(); buildNet(); // 遠景要先畫好，地板那層會把它合進去
+    fitCamera();
+    if (d3.live) { size3d(); return; } // 3D 不用這些預先畫好的圖層
+    buildStill(); buildArena(); buildTable(); buildNet(); // 遠景要先畫好，地板那層會把它合進去
   }
   let builtTop = null; // 上次畫好的是俯視（兩人共用一台）還是從身後看；換模式時要整個重畫
   // 遠景、光束、暗角只跟視窗大小有關（雙人俯視時不用）
@@ -958,8 +971,10 @@ button { font: inherit; color: inherit; }
     const h1 = mix(tu, -Math.cos(f), tf, Math.sin(f)), ant = mix(tf, Math.cos(f), tu, Math.sin(f)); // 上臂往前抬
     const hum = mix(h1, Math.cos(a), right, Math.sin(a)), lat = mix(right, Math.cos(a), h1, -Math.sin(a)); // 再往外張
     const fore = mix(hum, Math.cos(e), mix(ant, Math.cos(r), lat, Math.sin(r)), Math.sin(e)); // 手肘彎曲，彎的方向看上臂外旋多少
-    const hit = v3(0, 0, -1), hp = vnorm(vadd(hit, fore, -vdot(hit, fore)));
-    const pad = mix(fore, Math.cos(w), hp, -Math.sin(w)); // 拍子的方向（從手指到拍頭）
+    const hit = v3(0, 0, -1), side = vadd(hit, fore, -vdot(hit, fore));
+    // 正手收拍時前臂會轉過正前方，這個方向會一下子翻到另一邊：快到正前方時手腕慢慢變直再折過去，拍子才不會跳開
+    const hp = vadd(v3(0, 0, 0), side, 1 / Math.max(vlen(side), 0.35));
+    const pad = vnorm(mix(fore, Math.cos(w), hp, -Math.sin(w))); // 拍子的方向（從手指到拍頭）
     const sh = vadd(vadd(v3(0, 0, 0), tu, 0.5), right, 0.19);
     return { yaw, right, fwd, tu, hum, pad, blade: vadd(vadd(vadd(sh, hum, 0.29), fore, 0.27), pad, 0.13), face: vnorm(vadd(hit, pad, -vdot(hit, pad))) };
   }
@@ -1039,6 +1054,8 @@ button { font: inherit; color: inherit; }
     off.x *= 1 - 0.55 * pre; // 引拍主要往後、往下，左右少偏一點：玩家是用左右對球的，拍子跑掉會誤導
     const T = vadd(P, off, m);
     T.z -= Math.max(0, T.z + 0.26) * hb * (1 - cl) * m; // 反手引拍在肚子前面，不會繞到身體後面
+    // 伸在球桌上方時不能沉進桌子裡（球漏過去往下掉、往下收拍）：桌面上方最低 7 公分，出了桌邊才慢慢可以更低
+    const over = toW(T); T.y = Math.max(T.y, 0.07 - 1.3 * Math.max(0, 0.04 - Math.min(HX - Math.abs(over.x), HZ - Math.abs(over.z))));
     // ---- 身體 ----
     const yaw = sq ? 0 : now3.yaw + clamp((P.x - 0.56) * 0.3, -0.15, 0.2) * (1 - hb), lam = (sq ? STROKE.fh.ready.lean : q.lean) * rad;
     const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw)), up = v3(0, 1, 0);
@@ -1092,6 +1109,7 @@ button { font: inherit; color: inherit; }
       s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
       elR: toW(armR.J), handR: toW(handR), elL: toW(armL.J), handL: toW(armL.T), blade: toW(blade),
       kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T,
+      hb, hold: st.hold, poleR: W(st.bR), poleL: W(st.bL), // 3D 畫面用：正反手轉到哪裡、拿著球的程度、手肘往哪邊凸
       dirs: { toeL: dir(sq ? 0 : L(0.05, -0.25)), toeR: dir(sq ? 0 : L(0.6, 0.3)), face: W(vnorm(vadd(v3(now3.face.x * m, now3.face.y * m, now3.face.z * m), v3(0, -0.15, -1), 1 - m))) }, // 方向（不是位置）：腳尖、拍面（沒在揮的時候拍面朝前，看得清楚是正手還是反手）
     };
   }
@@ -1303,6 +1321,14 @@ button { font: inherit; color: inherit; }
         ctx.strokeStyle = `rgba(${L.glow},${(a * (L.gold ? 0.42 : 0.2)).toFixed(3)})`; ctx.lineWidth = w * (L.gold ? 4 : 3.2); ctx.stroke();
         ctx.strokeStyle = `rgba(${L.col},${(a * 0.8).toFixed(3)})`; ctx.lineWidth = w; ctx.stroke();
       }
+    }
+    drawFlightMarks(part);
+  }
+  // 落台的小圈，和球接下來會飛的虛線
+  function drawFlightMarks(part) {
+    const seen = (P) => P.s > 0 && P.s < f * 3, side = (z) => !part || (z < 0 ? -1 : 1) === part;
+    for (const L of flights) {
+      const fade = L.old ? 1 - L.t / FLIGHT_FADE : 1;
       ctx.strokeStyle = `rgba(${L.col},${(fade * 0.85).toFixed(3)})`; ctx.lineWidth = 1.5;
       for (const [x, z] of L.marks) if (side(z)) { groundEllipse(ctx, x, 0.002, z, 0.034); ctx.stroke(); }
       if (!L.live || !L.ahead) continue;
@@ -1369,20 +1395,14 @@ button { font: inherit; color: inherit; }
     }
     ctx.restore();
   }
-  function drawBall(now) {
-    const b = game.ball, sp = ballSpin(b), pvp = isLocalPvp();
-    // 從身後看的鏡頭離球桌比較遠，球、旋轉花紋和軌跡都放大一點，旋轉的顏色（上旋紅、下旋青、側旋紫）才看得清楚
-    const big = pvp ? 1 : 1.3;
-    if (trail.length > 1) {
-      for (let k = 1; k < trail.length; k++) {
-        const p0 = proj(trail[k - 1][0], trail[k - 1][1], trail[k - 1][2]), p1 = proj(trail[k][0], trail[k][1], trail[k][2]);
-        ctx.strokeStyle = sp ? `rgba(${sp.col},${Math.min(1, (0.12 + 0.5 * (k / trail.length)) * (pvp ? 1 : 1.35)).toFixed(3)})` : `rgba(255,250,235,${(0.05 + 0.3 * (k / trail.length)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, 0.04 * big * p1.s * (k / trail.length)); ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      }
-    }
-    const P = proj(b.x, b.y, b.z), rad = Math.max(2.6 * big, 0.03 * big * P.s) * (pvp ? 1.15 + 0.9 * Math.max(0, b.y) : 1);
-    const toP2 = pvp && game.hitter === 'p' && b.z < 0; // two-player: player 2 gets the smash ring too
+  // 球畫多大（像素）：從身後看的鏡頭離球桌比較遠，球放大一點才看得清楚
+  function ballRad(P) {
+    const pvp = isLocalPvp(), big = pvp ? 1 : 1.3;
+    return Math.max(2.6 * big, 0.03 * big * P.s) * (pvp ? 1.15 + 0.9 * Math.max(0, game.ball.y) : 1);
+  }
+  // 球外面的圈：可以扣殺、完美時機
+  function drawBallRings(P, rad, now) {
+    const b = game.ball, toP2 = isLocalPvp() && game.hitter === 'p' && b.z < 0; // two-player: player 2 gets the smash ring too
     const chance = game.phase === 'rally' && (game.hitter === 'r' && b.z > 0 || toP2) && game.recvBounced && b.y > 0.27;
     if (chance) {
       const pulse = reduced ? 0.6 : 0.5 + 0.5 * Math.sin(now / 70);
@@ -1395,6 +1415,21 @@ button { font: inherit; color: inherit; }
       ctx.strokeStyle = toP2 ? 'rgba(190,255,246,0.95)' : 'rgba(255,236,170,0.95)'; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.arc(P.x, P.y, rad * 1.45, 0, Math.PI * 2); ctx.stroke();
     }
+  }
+  function drawBall(now) {
+    const b = game.ball, sp = ballSpin(b), pvp = isLocalPvp();
+    // 從身後看的鏡頭離球桌比較遠，球、旋轉花紋和軌跡都放大一點，旋轉的顏色（上旋紅、下旋青、側旋紫）才看得清楚
+    const big = pvp ? 1 : 1.3;
+    if (trail.length > 1) {
+      for (let k = 1; k < trail.length; k++) {
+        const p0 = proj(trail[k - 1][0], trail[k - 1][1], trail[k - 1][2]), p1 = proj(trail[k][0], trail[k][1], trail[k][2]);
+        ctx.strokeStyle = sp ? `rgba(${sp.col},${Math.min(1, (0.12 + 0.5 * (k / trail.length)) * (pvp ? 1 : 1.35)).toFixed(3)})` : `rgba(255,250,235,${(0.05 + 0.3 * (k / trail.length)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, 0.04 * big * p1.s * (k / trail.length)); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      }
+    }
+    const P = proj(b.x, b.y, b.z), rad = ballRad(P);
+    drawBallRings(P, rad, now);
     if (!pvp) { // 電影感：球在燈下有一圈柔光，看得比較清楚；有旋轉時柔光也是旋轉的顏色
       const gc = sp ? sp.col : '255,240,210', hg = ctx.createRadialGradient(P.x, P.y, rad * 0.6, P.x, P.y, rad * 3.2);
       hg.addColorStop(0, `rgba(${gc},${sp ? 0.5 : 0.35})`); hg.addColorStop(1, `rgba(${gc},0)`);
@@ -1487,11 +1522,179 @@ button { font: inherit; color: inherit; }
     }
   }
 
+  // ---------------- 3D 畫面 ----------------
+  // 選單的「3D 畫面」（localStorage 的 r11-3d）：開著時人物、球桌、球場用 Blender 做的模型（models/）、由 view3d.js 用 WebGL2 畫在下面那張 #gl；
+  // 物理、操控、鏡頭、姿勢都跟 2D 一樣，準星、落點圈、火花照樣畫在上面的 #cv。關掉就是原本的 2D 畫面。
+  // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
+  const V3 = window.R11View3D || null;
+  // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
+  const MODELS = { base: '408d255a', classic: 'a2af2903', sakura: '7c182fd4', blaze: '6ccd100a', neko: '4b96f9b3', kage: 'ac9ce2fa', shizuka: '02e186fa', kaze: '3ca440b9', nemu: '5f110ecc' };
+  const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
+  try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
+  const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度
+  function loadModel(id) {
+    return d3.packs[id] || (d3.packs[id] = new Promise((ok, no) => {
+      const el = document.createElement('script');
+      el.src = `models/${id}.js?v=${MODELS[id]}`; el.async = true;
+      const bad = () => { delete d3.packs[id]; el.remove(); no(new Error('models/' + id)); }; // 下次再試會重新下載
+      el.onload = () => { const m = window.R11Models && window.R11Models[id]; if (m) ok(m); else bad(); }; // 拿到的可能不是模型（例如 Wi-Fi 的登入頁）
+      el.onerror = bad;
+      document.head.append(el);
+    }));
+  }
+  // 玩家的臉（很少看得到）：借用影的五官，換成咖啡色的眼睛和眉毛
+  const PLAYER_FACE = { look: Object.assign({}, SK.byId.kage.look, { brow: '#54392c', mouth: 'smile', eye: Object.assign({}, SK.byId.kage.look.eye, { iris: '#b9743a', irisDark: '#5a2e12', irisLight: '#f0c48a', tilt: 0.3 }) }) };
+  const skin3d = () => { const id = oppSkin().id; return MODELS[id] ? id : 'classic'; };
+  function note3d(text) { for (const id of ['d3Note1', 'd3Note2']) { $(id).textContent = text; $(id).hidden = !text; } }
+  function open3d() {
+    if (!d3.want || d3.live || d3.busy) return;
+    if (!V3) { fail3d('3D 畫面沒有載入成功，先用原本的畫面。'); return; }
+    if (d3.view && !d3.view.lost) { show3d(true); return; }
+    d3.busy = true; note3d('正在下載 3D 模型…');
+    const id = skin3d();
+    Promise.all([loadModel('base'), loadModel(id)]).then(([base, pack]) => {
+      d3.busy = false;
+      if (!d3.want) { note3d(''); return; }
+      if (d3.view) { const c = $('gl').cloneNode(); $('gl').replaceWith(c); d3.view = null; } // 上一次的顯示環境壞了：換一張新的畫布
+      try { d3.view = V3.create($('gl'), base, { drawFace: (x, k, st) => SK.drawFace(x, SK.byId[k] || PLAYER_FACE, st) }); } catch (e) { d3.view = null; }
+      if (!d3.view) { fail3d('這個瀏覽器不支援 3D 畫面，先用原本的畫面。'); return; }
+      d3.view.add(pack); d3.skin = id; d3.bodies = new WeakMap(); d3.q = 0; d3.tries = 0; d3.slow = 0;
+      note3d(''); show3d(true);
+    }, () => { d3.busy = false; if (d3.want) fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
+  }
+  function show3d(on) {
+    if (d3.live === on) return;
+    d3.live = on; d3.mark = 0; gameEl.classList.toggle('is3d', on);
+    if (builtTop !== null) resize(); // 2D 的背景要重畫，或改成 3D 的大小
+  }
+  // 換回 2D，並說明原因。save：下次也用 2D（這台裝置太慢）；不給就只有這次，下次打開再試
+  function fail3d(text, save) { setView3d(false, !!save); note3d(text); }
+  // 顯示卡把 3D 畫面收走了（手機切到別的 App 再回來很常見）：先畫 2D，馬上重開一個；一直中斷就停在 2D
+  function lost3d() {
+    show3d(false);
+    if (d3.losses++ < 3) open3d(); else fail3d('3D 畫面一直中斷，先用原本的畫面。');
+  }
+  function setView3d(on, save) {
+    d3.want = on; $('d31').checked = on; $('d32').checked = on;
+    if (save) { try { localStorage.setItem('r11-3d', on ? '1' : '0'); } catch (e) { /* ignore */ } }
+    note3d('');
+    if (on) open3d(); else show3d(false);
+  }
+  function size3d() {
+    const c = $('gl'), k = dpr * QUALITY[d3.q], w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  }
+  // 速度：打球時每 1.5 秒看一次平均一格花多久。不到 45 格就降解析度；降了也沒變快（例如手機的省電模式固定 30 格）就調回來。
+  // 解析度降到底還不到 24 格，撐了幾秒就換回 2D
+  function watch3d(now) {
+    const gap = d3.mark ? now - d3.mark : 0; d3.mark = now;
+    if (!running || paused || !(gap > 0 && gap < 250)) return;
+    d3.t += gap; d3.n++;
+    if (d3.t < 1500) return;
+    const avg = d3.t / d3.n; d3.t = d3.n = 0;
+    if (d3.from && avg > d3.from * 0.9) { d3.q = 0; d3.tries = 9; size3d(); } // 降解析度沒有用：卡的不是顯示卡
+    d3.from = 0;
+    d3.slow = avg > 42 ? d3.slow + 1 : 0;
+    if (d3.slow >= 3 && game.phase !== 'rally' && game.phase !== 'serve') { fail3d('這台裝置跑 3D 太慢，已經換回原本的畫面。', true); return; }
+    if (avg > 22 && d3.q < QUALITY.length - 1 && d3.tries < 9) { d3.from = avg; d3.q++; size3d(); }
+  }
+  // 一個人：姿勢（playerPose）→ 骨頭的位置，頭看著球，會飄的頭髮跟著晃
+  function person3d(p, id, now, dt, o) {
+    const V = d3.view, K = playerPose(p, now), b = game.ball;
+    let B = d3.bodies.get(p);
+    if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), tex: B ? B.tex : V.makeFace() }; d3.bodies.set(p, B); }
+    const r = V3.poseBones(V.rig, K, { look: [b.x, b.y, b.z], yaw: o.yaw, tilt: o.tilt, hb: K.hb, hold: K.hold, eye: o.flat ? null : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * 10) }, B.M);
+    B.M = r.M;
+    V3.stepChains(B.chains, B.M, dt, now, reduced);
+    return Object.assign({ skin: id, M: B.M, hand: r.hand, tex: B.tex, K }, o);
+  }
+  // 球的旋轉花紋：繞著旋轉軸轉（花紋的 x 軸就是旋轉軸），方向跟 drawSpinMarks 一樣
+  let spin3 = 0;
+  function spinMatrix(sp, b, dt) {
+    if (!sp) return null;
+    const w = b.vz < 0 ? 1 : -1, l = Math.hypot(sp.t, sp.s) || 1, a = [(-w * sp.t) / l, (-w * sp.s) / l, 0], z = [0, 0, 1], q = [a[1], -a[0], 0]; // q = a × z
+    spin3 = reduced ? -0.52 : (spin3 + dt * (7 + 17 * Math.min(1, sp.m))) % (Math.PI * 2);
+    const c = Math.cos(spin3), n = Math.sin(spin3), y = [0, 1, 2].map((i) => z[i] * c + q[i] * n), x = [0, 1, 2].map((i) => q[i] * c - z[i] * n);
+    return [a[0], y[0], x[0], a[1], y[1], x[1], a[2], y[2], x[2]];
+  }
+  const rgb3 = (c) => c.split(',').map((v) => Number(v) / 255);
+  // 軌跡線和球的尾巴：3D 裡的帶子，會被網子、人擋住。寬度照 2D 的像素換算成公尺
+  function lines3d(part, ribbon, eye) {
+    const top = isLocalPvp(), k0 = top ? 0.013 : 0.011, CORE = 0.34;
+    const px = (q) => proj(q[0], q[1], q[2]).s, side = (z) => top || (z < 0 ? -1 : 1) === part;
+    const strip = (pts, w, col, alpha) => { // 只畫網子這一邊的；跨過網子的那一小段兩邊都接到
+      for (let i = 0; i < pts.length;) {
+        if (!side(pts[i][2])) { i++; continue; }
+        const from = Math.max(0, i - 1); while (i < pts.length && side(pts[i][2])) i++;
+        const q = pts.slice(from, i);
+        ribbon(q, (j) => w(q[j], from + j) / 2 / CORE, col, (j) => alpha(from + j), eye);
+      }
+    };
+    if (top && part > 0) return;
+    for (const L of flights) {
+      const n = L.pts.length, fade = L.old ? 1 - L.t / FLIGHT_FADE : 1, w = (q) => { const m = px(q); return clamp(k0 * m, 1.2, 3.4) / m; };
+      if (L.gold) strip(L.pts, (q) => w(q) * 3, rgb3(L.glow), (i) => fade * (0.4 + 0.6 * (i / n)) * 0.42);
+      strip(L.pts, w, rgb3(L.col), (i) => fade * (0.4 + 0.6 * (i / n)) * 0.85);
+    }
+    if (trail.length > 1) {
+      const sp = ballSpin(game.ball), n = trail.length, big = top ? 1 : 1.3;
+      strip(trail, (q, i) => 0.04 * big * ((i + 1) / n), sp ? rgb3(sp.col) : [1, 0.98, 0.92], (i) => (sp ? 0.12 + 0.5 * (i / n) : 0.05 + 0.3 * (i / n)));
+    }
+  }
+  // 畫一格 3D。回傳 false：顯示卡罷工了，這一格改畫 2D
+  function render3d(now, dt, jx, jy) {
+    const V = d3.view, top = isLocalPvp(), b = game.ball, spn = ballSpin(b), id = skin3d(), people = [];
+    if (id !== d3.skin && d3.next !== id) { // 換造型：新的模型下載好之前先用舊的
+      d3.next = id;
+      loadModel(id).then((m) => { if (d3.view) d3.view.add(m); if (d3.next === id) { d3.skin = id; d3.next = ''; } }, () => { d3.next = ''; fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
+    }
+    if (top) {
+      const flat = [0.15, 0.35]; // 俯視：高度往拍子高度壓扁，跟 drawPlayer 一樣
+      for (const [p, key] of [[game.pad, 'player'], [game.pad2, 'player2']]) {
+        const o = person3d(p, 'player', now, dt, { key, colors: key === 'player' ? null : V.colors('player2'), flat, yaw: 30, line: 1.2, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
+        const K = o.K; for (const k of Object.keys(K)) if (K[k] && typeof K[k] === 'object' && k !== 'dirs' && k !== 'poleR' && k !== 'poleL') K[k] = v3(K[k].x, 0.15 + (K[k].y - 0.15) * 0.35, K[k].z);
+        poseOf.get(p).K = K; o.hand = null; // 俯視的球拍用 drawPaddleTop 畫，比較大、比較好認
+        people.push(o);
+      }
+    } else {
+      updateOpponent(dt);
+      const r = game.robot, live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
+      const face = { t: now, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120, look: clamp((b.x - oppRig.x) * -5, -3.5, 3.5), reduced };
+      people.push(person3d(oppRig, d3.skin, now, dt, { yaw: 35, tilt: 14, line: 1.25, face }));
+      people.push(person3d(game.pad, 'player', now, dt, { yaw: 50, tilt: 14, line: 1.25, ghost: 0.7, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } }));
+    }
+    const B = proj(b.x, b.y, b.z), rad = ballRad(B), onTable = Math.abs(b.x) <= HX && Math.abs(b.z) <= HZ && b.y >= -0.005;
+    const sy = onTable ? 0 : FLOOR, h = Math.max(0, b.y - sy);
+    const drawn = V.draw({
+      cam: { x: cam.x, y: cam.y, z: cam.z, sp, cp, f, cx0: cx0 + jx, cy0: cy0 + jy, W, H, rot: !!cam.rot }, top, people, me: top ? undefined : 1,
+      ball: { at: [b.x, b.y, b.z], px: rad, spin: spinMatrix(spn, b, dt), col: spn && spn.col, col2: spn && spn.mix,
+        over: b.z >= 0 && (b.y > -0.03 || b.z > HZ), // 過網後永遠蓋在玩家上面，不會被頭擋住；在桌子底下才照遠近被桌子擋住
+        shade: top && !onTable ? null : { x: b.x + (top ? h * 0.3 : 0), z: b.z, r: 0.03 * (1 + h * 0.9), a: 0.62 * Math.max(0.18, 1 - h / 1.4), table: onTable } },
+      lines: lines3d, sway: netFlash > 0 && !reduced ? Math.sin(now / 18) * 0.012 * netFlash : 0,
+    });
+    if (!drawn) { lost3d(); return false; }
+    // 上面那張 2D 畫布：準星、落點、火花、機會球的圈、表情效果
+    ctx.clearRect(0, 0, W, H); ctx.translate(jx, jy);
+    drawGuides(now); drawFlightMarks(0);
+    if (top) { drawPaddleTop(game.pad, 'p'); drawPaddleTop(game.pad2, 'r'); }
+    else {
+      const q = V3.mulPoint(people[0].M, V3.ID.head, [0, 1.695, -0.02]), O = proj(q[0], q[1], q[2]), k = O.s / 108;
+      ctx.save(); ctx.translate(O.x, O.y + 66 * k); ctx.scale(k, k); SK.drawMood(ctx, SK.byId[d3.skin] || oppSkin(), people[0].face); ctx.restore();
+    }
+    drawBallRings(B, rad, now); drawFx(dt);
+    return true;
+  }
+
   function render(now, dt) {
+    if (d3.live) watch3d(now); // 太慢時在這裡就換回 2D，這一格接著畫 2D，才不會閃一下空白
     if (builtTop !== isLocalPvp()) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (shake > 0 && !reduced) { ctx.translate((Math.random() - 0.5) * 6 * shake, (Math.random() - 0.5) * 6 * shake); shake = Math.max(0, shake - dt * 4); }
+    let jx = 0, jy = 0;
+    if (shake > 0 && !reduced) { jx = (Math.random() - 0.5) * 6 * shake; jy = (Math.random() - 0.5) * 6 * shake; shake = Math.max(0, shake - dt * 4); }
     netFlash = Math.max(0, netFlash - dt * 2.5);
+    oppRig.square = !d3.live; // 2D 的 R-11 是立繪，上身要正對鏡頭；3D 的可以真的轉身
+    if (d3.live && render3d(now, dt, jx, jy)) return;
+    ctx.translate(jx, jy);
     const cgi = !isLocalPvp();
     ctx.drawImage(layers.bg, 0, 0, W, H);
     if (!isLocalPvp()) { updateOpponent(dt); drawOpponent(now); } // 對手在球桌後面：先畫，桌子會擋住腿
@@ -2174,6 +2377,7 @@ button { font: inherit; color: inherit; }
   for (const id of ['vib1', 'vib2']) $(id).addEventListener('change', (e) => { setVibe(e.target.checked, true); buzz(BUZZ.drive); });
   for (const id of ['ast1', 'ast2']) $(id).addEventListener('change', (e) => setAssist(e.target.checked, true));
   for (const id of ['lin1', 'lin2']) $(id).addEventListener('change', (e) => setLines(e.target.checked, true));
+  for (const id of ['d31', 'd32']) $(id).addEventListener('change', (e) => { d3.losses = 0; setView3d(e.target.checked, true); });
   // every button ticks softly, except 發球 (the toss sound already answers it)
   gameEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && b.id !== 'bServe') { Sound.init(); Sound.click(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
@@ -2635,7 +2839,7 @@ button { font: inherit; color: inherit; }
     // engine.js 沒有的難度（例如瀏覽器還拿著舊的 engine.js）就不顯示，免得選了卻變成普通
     for (const b of $('diffs').querySelectorAll('button')) b.hidden = !E.DIFFS[b.dataset.diff];
     setDiff(diffKey); setSound(soundOn); setSkin(skinId, false); setMode(modeKey); setBestOf(bestOf);
-    setVibe(vibeOn, false); setAssist(assistOn, false); setLines(linesOn, false);
+    setVibe(vibeOn, false); setAssist(assistOn, false); setLines(linesOn, false); setView3d(d3.want, false);
     if (roomParam) { $('joinCode').value = roomParam; setLobby('idle', `按「加入房間」進入房間 ${roomParam}`); }
     if (!canVibrate) for (const id of ['vib1', 'vib2']) $(id).closest('label').hidden = true;
     new ResizeObserver(resize).observe(gameEl);
@@ -2645,7 +2849,7 @@ button { font: inherit; color: inherit; }
       E._test.resetForServe(game); game.events.length = 0;
       running = true; pointsPlayed = 5; $('menu').hidden = true; resetHud(); pause();
     } else resetHud();
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { buildArena(); resetHud(); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!d3.live) buildArena(); resetHud(); });
     if (demo) {
       // 觀戰中隨時可以點這個按鈕，回選單自己打
       const tag = document.createElement('button');

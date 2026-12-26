@@ -1,0 +1,259 @@
+// 3D 畫面測試：不開瀏覽器，只檢查算得出來的部分
+//   1. 每個造型（和玩家）的模型檔：資料完整、三角形數量和檔案大小在上限內
+//   2. 3D 的鏡頭跟 index.html 的 proj() 投影到同一個像素（準星、火花畫在另一張畫布上，差一點就對不起來）
+//   3. 骨頭跟著姿勢走：關節對得準、手腳不會被拉長或壓扁、球拍的紅面朝對的方向、拍面不會側成一條線
+//      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌
+//   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
+//   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
+// 執行：node view3d.test.js
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const V = require('./view3d.js');
+const SK = require('./skins.js');
+let fails = 0;
+const ok = (cond, msg) => { console.log((cond ? '  通過  ' : '  失敗  ') + msg); if (!cond) fails++; };
+const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+const rand = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 固定的亂數，每次跑都一樣
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const LIMIT = { person: 22000, base: 420, skin: 175 }; // 一個人幾個三角形（每格要畫三、四遍）、共用檔和每個造型壓縮後幾 KB：手機才跑得動、下載不會太久
+
+// ---------------- 1. 模型 ----------------
+console.log('模型');
+const packs = {};
+for (const id of ['base', ...SK.list.map((s) => s.id)]) {
+  try { packs[id] = V.decode(require(`./models/${id}.js`)); } catch (e) { ok(false, `models/${id}.js 讀不出來：${e.message}`); }
+}
+const base = packs.base || {}, rig = V.makeRig(base.rig);
+for (const id of ['girl', 'boy', 'player', 'table', 'arena', 'paddle']) ok(base[id] && base[id].n > 0, `共用的模型有 ${id}`);
+ok(['back', 'floor'].every((k) => /^data:image\/webp;base64,/.test((base[k] || {}).src || '')), '遠景和地板的光都有圖片');
+ok(base.player2 && base.player2.colors.length === base.player.colors.length, '玩家 2 是同一個模型換顏色，顏色的數量一樣');
+
+function check(name, m, colors, chains) {
+  const segs = (chains || []).reduce((s, c) => s + c.joints.length - 1, 0), bones = V.CHAIN0 + segs, bad = [];
+  if (m.n > 65535) bad.push('頂點太多');
+  if (m.idx.some((i) => i >= m.n)) bad.push('三角形用到不存在的頂點');
+  if (m.pal.some((c) => (c & 31) >= colors.length)) bad.push('用到沒有定義的顏色');
+  if (colors.length > 32) bad.push('顏色超過 32 種');
+  if (colors.some((c) => !/^#[0-9a-f]{3,6}$/i.test(c[0]) || !/^#[0-9a-f]{3,6}$/i.test(c[1]) || !Number.isInteger(c[2]))) bad.push('顏色寫錯');
+  if (bones > V.MAX_BONES) bad.push(`骨頭 ${bones} 根，超過 ${V.MAX_BONES}`);
+  for (let i = 0; i < m.n; i++) {
+    let w = 0; for (let k = 0; k < 4; k++) { w += m.wt[i * 4 + k]; if (m.wt[i * 4 + k] && m.bone[i * 4 + k] >= bones) { bad.push('跟著不存在的骨頭'); i = m.n; break; } }
+    if (i < m.n && w !== 255) { bad.push('骨頭的權重加起來不是 1'); break; }
+  }
+  if (!m.min.concat(m.size).every(Number.isFinite)) bad.push('大小不是數字');
+  ok(!bad.length, `${name}：${m.n} 個頂點、${m.t} 個三角形${bad.length ? '（' + bad.join('、') + '）' : ''}`);
+}
+for (const id of ['table', 'arena', 'paddle']) if (base[id]) check(id, base[id], base[id].colors);
+const people = [['player', '玩家', base.player]].concat(SK.list.filter((s) => packs[s.id]).map((s) => [s.id, s.title, packs[s.id][s.id]]));
+for (const [id, name, m] of people) {
+  if (!m) { ok(false, `${name}：沒有模型`); continue; }
+  check(name, m, m.colors, m.chains);
+  const body = base[m.base];
+  ok(!!body, `${name}：用共用的身體 ${m.base}`);
+  if (!body) continue;
+  check(`${name}的身體`, body, m.colors);
+  ok(m.t + body.t <= LIMIT.person, `${name}：全身 ${m.t + body.t} 個三角形（上限 ${LIMIT.person}）`);
+  const top = m.min[1] + m.size[1], low = Math.min(m.min[1], body.min[1]);
+  ok(top > 1.62 && top < 1.95 && low > -0.02 && low < 0.02, `${name}：站直時腳踩在地上、頭頂高 ${top.toFixed(2)} 公尺`);
+}
+for (const id of Object.keys(packs)) {
+  const kb = zlib.gzipSync(read(`models/${id}.js`), { level: 9 }).length / 1024, max = id === 'base' ? LIMIT.base : LIMIT.skin;
+  ok(kb <= max, `models/${id}.js 下載 ${kb.toFixed(0)} KB（上限 ${max}）`);
+}
+
+// ---------------- 2. 鏡頭 ----------------
+console.log('\n鏡頭');
+const html = read('index.html');
+const src = (html.match(/ {2}function proj\(x, y, z\) \{[\s\S]*?\n {2}\}/) || [])[0];
+ok(!!src, 'index.html 有 proj()');
+const CAMS = {
+  手機: { x: 0, y: 2.9, z: 4.9, pitch: 32, f: 700, cx0: 195, cy0: 300, W: 390, H: 844 },
+  桌機: { x: 0.2, y: 2.1, z: 5.2, pitch: 22, f: 900, cx0: 640, cy0: 330, W: 1280, H: 800 },
+  兩人直向: { x: 0, y: 4.2, z: 0, pitch: 90, f: 560, cx0: 195, cy0: 422, W: 390, H: 844 },
+  兩人橫向: { x: 0, y: 4.2, z: 0, pitch: 90, f: 560, cx0: 422, cy0: 195, W: 844, H: 390, rot: true },
+};
+for (const name of Object.keys(CAMS)) {
+  const c = CAMS[name], sp = Math.sin((c.pitch * Math.PI) / 180), cp = Math.cos((c.pitch * Math.PI) / 180);
+  const proj = new Function('cam', 'sp', 'cp', 'f', 'cx0', 'cy0', src + '\nreturn proj;')(c, sp, cp, c.f, c.cx0, c.cy0);
+  const M = V.cameraMatrix(Object.assign({ sp, cp }, c)); let worst = 0, order = true;
+  for (const x of [-1.2, 0, 0.7]) for (const y of [-0.76, 0, 0.9]) for (const z of [-3.3, -1.37, 0, 1.6, 2.4]) {
+    const q = [0, 1, 2, 3].map((r) => M[r] * x + M[4 + r] * y + M[8 + r] * z + M[12 + r]), P = proj(x, y, z);
+    if (q[3] <= 0.2) continue;
+    worst = Math.max(worst, Math.hypot(((q[0] / q[3] + 1) / 2) * c.W - P.x, ((1 - q[1] / q[3]) / 2) * c.H - P.y));
+    if (Math.abs(q[2] / q[3]) > 1) order = false; // 深度要在範圍內，不然會被切掉
+  }
+  ok(worst < 0.05 && order, `${name}：3D 和 2D 投影到同一點（最多差 ${worst.toFixed(3)} 像素）`);
+}
+const box = [-2.6, -0.76, -4.4, 2.6, 1.15, 4.7], LM = V.lightMatrix([0.22, 1, 0.12], box); let inside = true;
+for (let k = 0; k < 8; k++) { const p = [box[k & 1 ? 3 : 0], box[k & 2 ? 4 : 1], box[k & 4 ? 5 : 2]]; for (let r = 0; r < 3; r++) if (Math.abs(LM[r] * p[0] + LM[4 + r] * p[1] + LM[8 + r] * p[2] + LM[12 + r]) > 1.0001) inside = false; }
+ok(inside, '影子的鏡頭裝得下整個比賽區');
+
+// ---------------- 3. 骨架 ----------------
+console.log('\n骨架');
+const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] }), R = base.rig, mir = (a) => [-a[0], a[1], a[2]], FLOOR = -0.76;
+const rot = (p, o, ax, ay) => { // 繞著 o 先左右轉再前後彎
+  let [x, y, z] = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+  [y, z] = [y * Math.cos(ax) - z * Math.sin(ax), y * Math.sin(ax) + z * Math.cos(ax)];
+  [x, z] = [x * Math.cos(ay) + z * Math.sin(ay), -x * Math.sin(ay) + z * Math.cos(ay)];
+  return [x + o[0], y + o[1], z + o[2]];
+};
+const dirTo = (a, b) => { const l = dist(a, b); return [0, 1, 2].map((i) => (b[i] - a[i]) / l); };
+const along = (a, d, k) => [0, 1, 2].map((i) => a[i] + d[i] * k);
+const perp = (d, r) => { const k = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], q = [0, 1, 2].map((i) => r[i] - d[i] * k), l = Math.hypot(...q); return q.map((x) => x / l); };
+// 做一個姿勢：身體往前彎 bend、轉 turn，手肘彎 el、膝蓋彎 kn（弧度）；y 以桌面為 0，跟 playerPose() 一樣
+function pose(at, bend, turn, el, kn, swing) {
+  const down = kn * 0.3, hip = [at[0], R.hip[1] + FLOOR - down, at[1]], drop = (p) => [p[0] + at[0], p[1] + FLOOR - down, p[2] + at[1]];
+  const T = (p) => rot(drop(p), hip, -bend, turn), sR = T(R.shoulder), sL = T(mir(R.shoulder)), up = rig.upper, fo = rig.fore;
+  const arm = (s, side) => { const d = perp([0, 1, 0], [side, 0, 0]).map((x, i) => x * Math.cos(swing) * 0.6 + [0, -0.8, -Math.sin(swing) * 0.6][i]), l = Math.hypot(...d), u = d.map((x) => x / l), e = along(s, u, up); const f = perp(u, [0, 0.3, -1]), h = along(e, [0, 1, 2].map((i) => u[i] * Math.cos(el) + f[i] * Math.sin(el)), fo); return [e, h, f.map((x) => -x)]; };
+  const [eR, hR, pR] = arm(sR, Math.cos(turn)), [eL, hL, pL] = arm(sL, -Math.cos(turn));
+  const leg = (side) => { const a = rot(drop([side * R.hipX, R.hip[1], 0]), hip, 0, turn), ank = [a[0] + side * 0.05, FLOOR + R.ankle, a[2]], th = R.hip[1] - R.knee, sh = R.knee - R.ankle, D = dist(a, ank), c = Math.min(D, th + sh - 1e-4), k = (th * th - sh * sh + c * c) / (2 * c), h = Math.sqrt(Math.max(0, th * th - k * k)), d = dirTo(a, ank), f = perp(d, [0, 0, -1]); return [a, along(along(a, d, k), f, h), ank]; };
+  const [pRh, kR, aR] = leg(1), [pLh, kL, aL] = leg(-1), y = dirTo(eR, hR), face = perp(y, [0, 0, -1]);
+  return { s: 1, hip: v3(hip), hipR: v3(pRh), hipL: v3(pLh), shR: v3(sR), shL: v3(sL), elR: v3(eR), handR: v3(hR), elL: v3(eL), handL: v3(hL), poleR: v3(pR), poleL: v3(pL), blade: v3(along(hR, y, R.blade)), kneeR: v3(kR), kneeL: v3(kL), ankR: v3(aR), ankL: v3(aL), fh: true, dirs: { face: v3(face), toeR: v3([0, 0, -1]), toeL: v3([0, 0, -1]) } };
+}
+const LINKS = [['armR', R.shoulder, 'shR'], ['armR', R.elbow, 'elR'], ['foreR', R.elbow, 'elR'], ['foreR', R.hand, 'handR'], ['handR', R.hand, 'handR'], ['armL', mir(R.shoulder), 'shL'], ['armL', mir(R.elbow), 'elL'], ['foreL', mir(R.hand), 'handL'],
+  ['thighR', [R.hipX, R.hip[1], 0], 'hipR'], ['shinR', [R.hipX, R.knee, 0], 'kneeR'], ['footR', [R.hipX, R.ankle, 0], 'ankR'], ['thighL', [-R.hipX, R.hip[1], 0], 'hipL'], ['shinL', [-R.hipX, R.knee, 0], 'kneeL'], ['footL', [-R.hipX, R.ankle, 0], 'ankL'], ['pelvis', R.hip, 'hip']];
+const lens = (M, b) => [0, 1, 2].map((c) => Math.hypot(M[b * 12 + c], M[b * 12 + 4 + c], M[b * 12 + 8 + c])); // 三個方向各縮放幾倍
+let far = 0, worstLink = '', scaled = 0, broken = 0, count = 0;
+for (const bend of [0, 0.4, 0.8]) for (const turn of [-1.2, 0, 1.2, Math.PI]) for (const el of [0.3, 1.2, 2]) for (const kn of [0.1, 0.8]) for (const sw of [-0.8, 0.6]) {
+  const K = pose([0.3, 1.8], bend, turn, el, kn, sw), { M } = V.poseBones(rig, K, { look: [0, 0.2, -1], yaw: 50 }); count++;
+  if (M.some((x) => !Number.isFinite(x))) { broken++; continue; }
+  for (const [b, p, j] of LINKS) { const d = dist(V.mulPoint(M, V.ID[b], p), [K[j].x, K[j].y, K[j].z]); if (d > far) { far = d; worstLink = `${b} → ${j}`; } }
+  for (let b = 0; b < V.CHAIN0; b++) for (const l of lens(M, b)) scaled = Math.max(scaled, Math.abs(l - 1));
+}
+ok(!broken, `${count} 種姿勢的骨頭都是正常數字`);
+ok(far < 0.012, `每個關節都對得準（最多差 ${(far * 100).toFixed(1)} 公分${worstLink ? '，' + worstLink : ''}）`);
+ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 100).toFixed(1)}%）`);
+{
+  const K = pose([0.3, 1.8], 0.4, 0, 1.2, 0.8, 0.6), red = (hb) => V.poseBones(rig, K, { hb }).hand.f[1], f = [K.dirs.face.x, K.dirs.face.y, K.dirs.face.z], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  ok(dot(red(0), f) > 0.99 && dot(red(1), f) < -0.99, '正手用紅面、反手翻過去用黑面打');
+  const h = V.poseBones(rig, K, { hb: 0 }).hand; ok(dist(along(h.o, h.f[0], R.blade), [K.blade.x, K.blade.y, K.blade.z]) < 0.01, '球拍畫在引擎裡球拍的位置');
+  const st = {}, head = (look) => { let r; for (let i = 0; i < 90; i++) r = V.poseBones(rig, K, { look, yaw: 40, st, k: 0.2 }); const M = r.M, b = V.ID.head, a = V.mulPoint(M, b, [0, 1.6, 0]), c = V.mulPoint(M, b, [0, 1.6, -1]); return Math.atan2(c[0] - a[0], -(c[2] - a[2])) * (180 / Math.PI); };
+  const l = head([-3, 0, 0]), r = head([3, 0, 0]); ok(l < -10 && r > 10 && l > -41 && r < 41, `頭會看著球，但不會轉過頭（左 ${l.toFixed(0)} 度、右 ${r.toFixed(0)} 度，上限 40）`);
+}
+
+// 球拍一定看得清楚：給了眼睛的位置（o.eye）時，拍面不會側成一條線；拍面中心不動，手腕、手肘跟著移而且接得起來
+{
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], arr = (p) => [p.x, p.y, p.z], deg = (a, b) => (Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180) / Math.PI;
+  const spin = (a, ax, t) => { const k = dot(a, ax), c = [ax[1] * a[2] - ax[2] * a[1], ax[2] * a[0] - ax[0] * a[2], ax[0] * a[1] - ax[1] * a[0]]; return [0, 1, 2].map((i) => a[i] * Math.cos(t) + c[i] * Math.sin(t) + ax[i] * k * (1 - Math.cos(t))); };
+  const EYES = { 從背後看: [[0.3, 2.1, 5.2], [-0.6, 1.6, 4.4], [0.9, 2.9, 4.9]], 從前面看: [[0, 1.7, -2.6], [1.2, 2.6, -3]] };
+  const tilt = (K, t) => { K.dirs.face = v3(spin(arr(K.dirs.face), dirTo(arr(K.handR), arr(K.blade)), t)); return K; };
+  for (const who of Object.keys(EYES)) {
+    let thin = 1, off = 0, gap = 0, long = 0, bad = 0, n = 0;
+    for (const eye of EYES[who]) for (const bend of [0.3, 0.8]) for (const turn of [-0.9, 0, 0.9]) for (const el of [0.2, 1.1, 2]) for (const sw of [-0.8, 0, 0.9]) for (const face of [0, 0.8, 1.57, 2.6]) for (const hb of [0, 1]) {
+      const K = tilt(pose([0.3, 1.8], bend, turn, el, 0.6, sw), face), { M, hand } = V.poseBones(rig, K, { look: [0, 0.2, -1], hb, eye }), [y, red, q] = hand.f, bl = arr(K.blade); n++;
+      if (!hand.o.concat(y, red, q).every(Number.isFinite) || Math.abs(dot(y, red)) > 1e-3 || Math.abs(Math.hypot(...y) - 1) > 1e-3 || Math.abs(Math.hypot(...red) - 1) > 1e-3) { bad++; continue; }
+      thin = Math.min(thin, Math.abs(dot(red, dirTo(eye, bl)))); off = Math.max(off, dist(along(hand.o, y, dist(arr(K.handR), bl)), bl));
+      gap = Math.max(gap, dist(V.mulPoint(M, V.ID.foreR, R.hand), hand.o), dist(V.mulPoint(M, V.ID.armR, R.elbow), V.mulPoint(M, V.ID.foreR, R.elbow)), dist(V.mulPoint(M, V.ID.armR, R.shoulder), arr(K.shR)));
+      long = Math.max(long, dist(hand.o, arr(K.shR)) / (rig.upper + rig.fore));
+    }
+    ok(!bad && thin > 0.58, `${who}：${n} 種姿勢的拍面都看得到一半以上的寬度（最窄 ${thin.toFixed(2)}）`);
+    ok(!bad && off < 0.005 && gap < 0.012, `${who}：拍面中心還是在引擎裡球拍的位置（差 ${(off * 100).toFixed(1)} 公分），手臂接得起來（差 ${(gap * 100).toFixed(1)} 公分）`);
+    ok(long < 1.2, `${who}：手臂不會為了拿球拍被拉太長（最長 ${long.toFixed(2)} 倍）`);
+  }
+  // 手臂一直在動、拍柄橫過畫面，拍面轉一整圈（正面 → 背面 → 正面）：每一格都要接得順，看到的那一面跟姿勢要的一樣，側著晃動時紅黑面不會閃來閃去
+  const play = (faceAt, eye) => {
+    const st = {}, r = { jump: 0, flips: 0, wrong: 0 }; let py = null, pr = null, side = 0;
+    for (let i = 0; i < 240; i++) {
+      const t = i / 60, K = pose([0.3, 1.8], 0.5, 0.3 * Math.sin(t * 3), 1 + 0.6 * Math.sin(t * 5), 0.6, 0.6 * Math.sin(t * 4)), bl = arr(K.blade), v = dirTo(eye, bl), y = perp(v, [1, 0.4 * Math.sin(t * 4), 0]);
+      K.handR = v3(along(bl, y, -R.blade)); K.dirs.face = v3(spin(v, y, faceAt(t)));
+      const { hand } = V.poseBones(rig, K, { hb: 0, eye, st, k: 1 - Math.exp(-10 / 60) }), s = Math.sign(dot(hand.f[1], v)), want = dot(arr(K.dirs.face), v);
+      if (py) r.jump = Math.max(r.jump, deg(py, hand.f[0]), deg(pr, hand.f[1]));
+      if (side && s !== side) r.flips++; if (Math.abs(want) > 0.9 && s !== Math.sign(want)) r.wrong++;
+      side = s; py = hand.f[0]; pr = hand.f[1];
+    }
+    return r;
+  };
+  const round = play((t) => t * Math.PI / 2, EYES.從背後看[0]), shake = play((t) => 1.57 + 0.3 * Math.sin(t * 40), EYES.從背後看[0]);
+  ok(round.jump < 75, `拍面轉一圈時球拍不會一格之內跳開（最多 ${round.jump.toFixed(0)} 度）`);
+  ok(round.flips === 2 && !round.wrong && !shake.flips, `看到的那一面跟姿勢要的一樣（轉一圈換面 ${round.flips} 次），側著晃動時紅黑面不會閃（${shake.flips} 次）`);
+}
+// 揮拍（index.html 的 strokeFK，2D 和 3D 共用）：關節角度慢慢變，拍子也要慢慢動，不能一格之內跳到別的地方
+{
+  // 姿勢的程式在 index.html 裡是連續的一段（從 v3 到 playerPose），整段拿過來跑
+  const src = (html.match(/ {2}const v3 = [\s\S]*? {2}function playerPose\(p, now\) \{[\s\S]*?\n {2}\}\n/) || [])[0];
+  ok(src, 'index.html 有 strokeFK() 和 playerPose()');
+  if (src) {
+    const E = require('./engine.js'), BOT = require('./bot.js'), { HX, HZ, FLOOR } = E;
+    const load = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', src + '\nreturn { playerPose, strokeFK, STROKE, SEG, FOLLOW, lastStroke };');
+    const poses = (game) => load(E, game, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ);
+    const { strokeFK, STROKE, SEG } = poses(null), JOINTS = Object.keys(SEG);
+    for (const [hand, name] of [['fh', '正手'], ['bh', '反手']]) {
+      let worst = 0, where = '';
+      for (const turn of [1, 0.4]) for (const [a, b, part] of [['hit', 'end', '收拍'], ['end', 'ready', '還原'], ['ready', 'back', '引拍'], ['back', 'hit', '往前揮']]) for (const fol of part === '收拍' ? [0.4, 0.6, 0.7, 0.8, 0.9, 1] : [1]) { // fol：各種打法收拍的幅度
+        const steps = []; let prev = null; const N = 400;
+        for (let i = 0; i <= N; i++) {
+          const q = {}; for (const j of JOINTS) q[j] = STROKE[hand][a][j] + (STROKE[hand][b][j] - STROKE[hand][a][j]) * fol * Math.sin(Math.min(1, i / N / (/leg|pel|tr/.test(SEG[j]) ? 1.25 : SEG[j] === 'wr' ? 0.8 : 1)) * Math.PI / 2); // 手腕先做完、腰慢一點，跟 playerPose() 一樣
+          const B = strokeFK(q, turn).blade; if (prev) steps.push(Math.hypot(B.x - prev.x, B.y - prev.y, B.z - prev.z)); prev = B;
+        }
+        for (let i = 4; i < N - 4; i++) { const r = steps[i] / ((steps[i - 4] + steps[i + 4]) / 2 + 2e-4); if (r > worst) { worst = r; where = part; } } // 這一步比前後快幾倍
+      }
+      ok(worst < 1.6, `${name}揮拍時拍子一路順順地動，不會突然跳開（最快的一步是前後的 ${worst.toFixed(1)} 倍${worst < 1.6 ? '' : '，在' + where}）`);
+    }
+    // 真的打幾局，每一格都擺姿勢：球漏過去往下掉、往下收拍的時候，球拍也不能沉進球桌裡
+    const low = { p: 9, r: 9 }, off = []; let frames = 0;
+    for (const [seed, diff, mix] of [[3, 'normal', { smash: 0.15, chop: 0.3, loop: 0.3 }], [8, 'hard', { smash: 0.1, chop: 0.1, loop: 0.4, far: 0.5 }], [21, 'expert', { smash: 0.3, chop: 0.2, loop: 0.2 }]]) {
+      const g = E.createGame(diff, { rng: rand(seed + 1) }), bot = BOT.create({ rng: rand(seed), mix }), P = poses(g), r11 = { x: 0, y: 0.2, z: -E.PAD.restZ, swing: 0, body: { x: 0, z: -E.PAD.restZ - E.BODY.back, vx: 0, vz: 0, hand: 'fh', s: -1 } };
+      for (let i = 0; i < 60 * 100 && g.phase !== 'over'; i++) {
+        bot.step(g, 1 / 60); E.update(g, 1 / 60); frames++;
+        const hits = g.events.filter((e) => e.kind === 'hit'); g.events.length = 0;
+        for (const e of hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
+        Object.assign(r11, { x: g.robot.x, y: g.robot.y, z: g.robot.z, swing: g.robot.swing }); E.updateBody(r11, 1 / 60);
+        for (const [who, p] of [['p', g.pad], ['r', r11]]) {
+          const b = P.playerPose(p, i * 1000 / 60).blade;
+          if (Math.abs(b.x) < HX && Math.abs(b.z) < HZ) low[who] = Math.min(low[who], b.y);
+          if (who === 'p' && hits.some((e) => e.who === 'p')) off.push(Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z));
+        }
+      }
+    }
+    off.sort((a, b) => a - b);
+    ok(low.p > 0 && low.r > 0, `打了 ${(frames / 60).toFixed(0)} 秒，球拍伸在球桌上方時一直在桌面上面（拍面中心最低：玩家 ${(low.p * 100).toFixed(1)}、R-11 ${(low.r * 100).toFixed(1)} 公分）`);
+    ok(off.length > 60 && off[off.length >> 1] < 0.02 && off[Math.floor(off.length * 0.95)] < 0.12, `擊球那一刻，畫面上的球拍就在引擎裡球拍的位置（${off.length} 次，一般差 ${(off[off.length >> 1] * 100).toFixed(1)} 公分）`);
+  }
+}
+
+// ---------------- 4. 會飄的東西 ----------------
+console.log('\n頭髮、圍巾、尾巴');
+let any = 0;
+for (const [id, name, m] of people) {
+  if (!m || !m.chains || !m.chains.length) continue; any++;
+  const run = (calm, dt) => {
+    const C = V.makeChains(m.chains), M = new Float32Array(V.MAX_BONES * 12); let stretch = 0, over = -90, moved = 0, nan = false;
+    for (let i = 0; i < 240; i++) { // 左右猛跑、急停、轉身，再站著不動
+      const t = i * dt, go = t < 2.2, x = go ? Math.sin(t * 7) * 0.8 : 0, a = go ? Math.sin(t * 9) * 1.2 : 0, c = Math.cos(a), s = Math.sin(a);
+      for (let b = 0; b < V.CHAIN0; b++) M.set([c, 0, s, x, 0, 1, 0, 0, -s, 0, c, 0], b * 12);
+      V.stepChains(C, M, dt, t * 1000, calm);
+      for (const k of C) for (let q = 1; q <= k.n; q++) {
+        const T = V.mulPoint(M, k.parent, k.joints[q]), T0 = V.mulPoint(M, k.parent, k.joints[q - 1]);
+        if (!k.x[q].every(Number.isFinite)) nan = true;
+        if (calm) { moved = Math.max(moved, dist(k.x[q], T)); continue; }
+        stretch = Math.max(stretch, Math.abs(dist(k.x[q], k.x[q - 1]) / k.L[q - 1] - 1));
+        const r = dirTo(T0, T), d = dirTo(k.x[q - 1], k.x[q]), limit = k.wave ? 90 : (Math.acos(k.bend) * 180) / Math.PI; // 圍巾、尾巴本來就一直飄：只要不往回折
+        over = Math.max(over, (Math.acos(Math.min(1, r[0] * d[0] + r[1] * d[1] + r[2] * d[2])) * 180) / Math.PI - limit);
+      }
+    }
+    return { stretch, over, moved, nan };
+  };
+  const fast = run(false, 1 / 60), slow = run(false, 1 / 20), calm = run(true, 1 / 60);
+  ok(!fast.nan && !slow.nan && fast.stretch < 0.02 && slow.stretch < 0.02 && fast.over < 1.5 && slow.over < 1.5, `${name}：猛跑急停時長度不變、不會甩過頭（60 格和 20 格都是；長度差 ${(Math.max(fast.stretch, slow.stretch) * 100).toFixed(0)}%）`);
+  ok(calm.moved < 1e-4, `${name}：「減少動態效果」時不晃`);
+}
+ok(any >= 3, `${any} 個造型有會飄的東西`);
+
+// ---------------- 5. 其他 ----------------
+// 身體擋住球拍時，球拍和持拍的前臂要先單獨畫一次：三角形重新排過，前臂和手排在最後面
+console.log('\n持拍的前臂');
+for (const [id, m] of [['boy', base.boy], ['girl', base.girl], ['player', base.player]]) {
+  if (typeof V.armLast !== 'function') { ok(false, 'view3d.js 有 armLast()'); break; }
+  const { idx, from } = V.armLast(m), x = (i) => m.min[0] + (m.pos[i * 3] / 65535) * m.size[0], sum = (a) => a.reduce((s, v) => s + v, 0);
+  const arm = [...idx.slice(from)], rest = [...idx.slice(0, from)], tri = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 3) s.add([a[i], a[i + 1], a[i + 2]].join()); return s; }, all = tri([...m.idx]), now = tri([...idx]);
+  ok(idx.length === m.idx.length && from % 3 === 0 && sum(idx) === sum(m.idx) && now.size === all.size && [...all].every((t) => now.has(t)), `${id}：重排後三角形一個都沒少`);
+  ok(arm.every((i) => x(i) > R.elbow[0] - 0.05) && !rest.some((i) => x(i) > R.elbow[0] + 0.06) && (id === 'player' || arm.length > 900), `${id}：排在最後的 ${arm.length / 3} 個三角形剛好是右手的前臂和手`);
+}
+console.log('\n其他');
+const py = (read('models/people.py').match(/BONES = \[([\s\S]*?)\]/) || [])[1] || '';
+ok([...py.matchAll(/'(\w+)'/g)].map((x) => x[1]).join() === V.BONES.join(), '骨頭的順序跟 models/people.py 一樣');
+let none; try { none = V.create({ getContext: () => null }, null); } catch (e) { none = e.message; }
+ok(none === null, `沒有 WebGL2 時 create() 回傳 null，遊戲改用 2D${none ? '（' + none + '）' : ''}`);
+console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
+process.exit(fails ? 1 : 0);
