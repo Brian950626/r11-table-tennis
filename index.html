@@ -547,15 +547,26 @@ button { font: inherit; color: inherit; }
     cx0 = W / 2; cy0 = (mt + H - mb) / 2 + (f * (tmax + tmin)) / 2;
     camBase.y = cam.y; camBase.z = cam.z; placeCamera();
   }
-  // 退台時鏡頭跟著玩家往後退，玩家才不會跑出畫面；球桌跟著變小，看得出離桌多遠
+  // 退台時鏡頭跟著玩家往後退，玩家才不會跑出畫面；球桌跟著變小，看得出離桌多遠。
+  // 左右平常不動。手機直拿時畫面窄，球拍到最旁邊會跑出畫面：離中線超過 PAN.from 公尺後，鏡頭往那一邊移一點，整支球拍才一直看得到。
+  //   pad：球拍在最旁邊時，拍面中心離畫面邊緣幾公尺（拍面半徑，加上引拍時往外伸的）
+  //   out、back：往外移、移回中間有多快（每秒）。球拍還在旁邊時不移回來，在那裡揮拍畫面才不會跟著晃
+  const PAN = { from: 0.9, pad: 0.22, out: 12, back: 2.5 };
   const camBase = { y: 0, z: 0 };
-  let camOff = 0;
-  function placeCamera() { cam.z = camBase.z + camOff; cam.y = camBase.y; }
+  let camOff = 0, camPan = 0;
+  function placeCamera() { cam.x = camPan; cam.z = camBase.z + camOff; cam.y = camBase.y; }
   function followCamera(dt) {
     if (isLocalPvp()) return;
-    const b = game.pad.body, want = b ? clamp(b.z - 2.05, 0, 2.2) : 0;
-    if (Math.abs(want - camOff) < 0.004) return;
-    camOff += (want - camOff) * (1 - Math.exp(-dt * 6));
+    const p = game.pad, z0 = camOff, x0 = camPan, back = p.body ? clamp(p.body.z - 2.05, 0, 2.2) : 0;
+    if (Math.abs(back - camOff) >= 0.004) camOff += (back - camOff) * (1 - Math.exp(-dt * 6));
+    placeCamera();
+    // half：在球拍那個深度，畫面中間到邊緣有幾公尺。寬的畫面 over 是 0，鏡頭不左右移
+    const half = ((W / 2) * (-(p.y - cam.y) * sp - (p.z - cam.z) * cp)) / f, over = Math.max(0, PAD.xMax + PAN.pad - half);
+    const x = clamp(p.tx + (p.axs || 0), PAD.xMin, PAD.xMax); // 球拍要去的地方：先看手指，鏡頭才來得及
+    const side = Math.sign(x) * over * clamp((Math.abs(x) - PAN.from) / (PAD.xMax - PAN.from), 0, 1);
+    const rate = (side - camPan) * side > 0 ? PAN.out : Math.abs(x) < PAN.from ? PAN.back : 0;
+    if (Math.abs(side - camPan) >= 0.004) camPan += (side - camPan) * (1 - Math.exp(-dt * rate));
+    if (camOff === z0 && camPan === x0) return;
     placeCamera();
     if (!d3.live) { buildArena(); buildTable(); buildNet(); } // 背景、球桌、網子是預先畫好的，鏡頭動了要重畫
   }
@@ -892,9 +903,9 @@ button { font: inherit; color: inherit; }
   // 遠景、光束、暗角只跟視窗大小有關（雙人俯視時不用）
   function buildStill() {
     if (isLocalPvp()) return;
-    const k = camOff; camOff = 0; placeCamera();
+    const z = camOff, x = camPan; camOff = 0; camPan = 0; placeCamera();
     buildBack(); buildBeams(); buildPost();
-    camOff = k; placeCamera();
+    camOff = z; camPan = x; placeCamera();
   }
 
   // ---------------- the player: a person holding the paddle ----------------
