@@ -2,7 +2,7 @@
 //   1. 每個造型（和玩家）的模型檔：資料完整、三角形數量和檔案大小在上限內
 //   2. 3D 的鏡頭跟 index.html 的 proj() 投影到同一個像素（準星、火花畫在另一張畫布上，差一點就對不起來）
 //   3. 骨頭跟著姿勢走：關節對得準、手腳不會被拉長或壓扁、球拍的紅面朝對的方向、拍面不會側成一條線
-//      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿時球拍不會跑出畫面（followCamera）
+//      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿、兩人共用一台時球拍不會跑出畫面（followCamera）
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
 //   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
 // 執行：node view3d.test.js
@@ -213,8 +213,8 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
     // 看得到自己的球拍：鏡頭（2D 和 3D 共用）要讓整支球拍一直在畫面裡。手機直拿時畫面窄，退到最後面的角落、很快地拉過去都要看得到
     const camSrc = (html.match(/ {2}const cam = [\s\S]*? {2}function followCamera\(dt\) \{[\s\S]*?\n {2}\}\n/) || [])[0], PAD = E.PAD, none = () => {};
     ok(camSrc, 'index.html 有 fitCamera() 和 followCamera()');
-    const lens = (game, w, h) => new Function('E', 'game', 'clamp', 'HX', 'HZ', 'FLOOR', 'PAD', 'gameEl', 'isLocalPvp', 'd3', 'buildArena', 'buildTable', 'buildNet', camSrc + `\nW = ${w}; H = ${h}; fitCamera();\nreturn { cam, proj, followCamera };`)(
-      E, game, (v, a, b) => (v < a ? a : v > b ? b : v), HX, HZ, FLOOR, PAD, { classList: { toggle: none } }, () => false, { live: true }, none, none, none);
+    const lens = (game, w, h, top) => new Function('E', 'game', 'clamp', 'HX', 'HZ', 'FLOOR', 'PAD', 'gameEl', 'isLocalPvp', 'd3', 'buildArena', 'buildTable', 'buildNet', camSrc + `\nW = ${w}; H = ${h}; fitCamera();\nreturn { cam, proj, followCamera };`)(
+      E, game, (v, a, b) => (v < a ? a : v > b ? b : v), HX, HZ, FLOOR, PAD, { classList: { toggle: none } }, () => !!top, { live: true }, none, none, none);
     const watch = (game, sizes) => { // 同一場球給好幾種螢幕看：out 是拍面超出左右邊最多幾像素（負的是還有空間），gone 是看不到拍面中心多久，side 是鏡頭左右最多移多少，table 是桌角離左右邊最近幾像素
       const P = poses(game), S = sizes.map(([w, h]) => ({ w, name: `${w}×${h}`, C: lens(game, w, h), out: -Infinity, gone: 0, side: 0, table: Infinity, xs: [] })); let t = 0;
       return { S, P, see() {
@@ -252,6 +252,35 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
       ok(move.every((m) => m < 0.05), `在旁邊連續揮拍，畫面不會跟著左右晃（最多 ${(Math.max(...move) * 100).toFixed(1)} 公分）`);
       const home = drag(PHONES, [[1.25, 3.9, 0.3], [1.25, 3.9, 0.5], [0, 1.62, 0.4], [0, 1.62, 2]]).map((v) => Math.abs(v.C.cam.x));
       ok(home.every((m) => m < 0.005), `回到球桌前 2 秒內，鏡頭移回正中間（差 ${(Math.max(...home) * 100).toFixed(1)} 公分）`);
+    }
+    // 兩人共用一台（俯視）：鏡頭不會跟著人，所以人最遠只能走到球拍還看得到的地方（pad.xMax、pad.zMax）
+    {
+      const out = { drag: [], rally: [], hits: 0, room: [] };
+      for (const [w, h] of [[320, 568], [390, 844], [768, 1024], [1024, 1366], [844, 390], [1024, 768], [1280, 800]]) {
+        const g = E.createGame('hard', { mode: 'pvp', rng: rand(5) }), C = lens(g, w, h, true), P = load(E, g, false, () => true, () => true, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ), who = [[g.pad, 'p', 1], [g.pad2, 'r', -1]];
+        let t = 0, worst = -Infinity;
+        const see = () => { t += 1000 / 60; C.followCamera(1 / 60); for (const [p] of who) { const b = P.playerPose(p, t).blade, q = C.proj(b.x, b.y, b.z), r = 0.08 * q.s * (1 + 0.18 * p.swing); worst = Math.max(worst, q.x + r - w, r - q.x, q.y + r - h, r - q.y); } };
+        // 兩個人的手指都很快拉到自己後面的角落（左右都試），再拉回來
+        for (const sx of [1, -1]) for (const [far, secs] of [[1, 0.8], [0, 0.6]]) for (let i = 1; i <= secs * 60; i++) {
+          const k = far ? Math.min(1, i / 11) : Math.max(0, 1 - i / 11); g.phase = 'rally'; Object.assign(g.ball, { x: 0, y: 3, z: 0, vx: 0, vy: 0, vz: 0 });
+          for (const [p, , sg] of who) { p.tx = sg * sx * 1.6 * k; p.tz = sg * (PAD.restZ + 3 * k); } E.update(g, 1 / 60); g.events.length = 0; see();
+        }
+        out.drag.push([`${w}×${h}`, worst]); out.room.push([`${w}×${h}`, g.pad.xMax, g.pad.zMax, g.pad2.xMax === g.pad.xMax && g.pad2.zMax === g.pad.zMax]);
+        // 兩個人都站到能站的最後面對打，球快到時往前揮
+        const x = E.createGame('hard', { mode: 'pvp', rng: rand(5) }); for (const k of Object.keys(g)) delete g[k]; Object.assign(g, x); who[0][0] = g.pad; who[1][0] = g.pad2; g.pad.auto = g.pad2.auto = true; worst = -Infinity; let wait = 0;
+        for (let i = 0; i < 60 * 40; i++) {
+          if (g.phase === 'serveWait' && (wait += 1 / 60) > 0.4) { E.serve(g, g.server); wait = 0; }
+          for (const [p, me, sg] of who) { const to = g.hitter !== me && (g.sweet || g.hint), lim = (p.zMax || PAD.zMax) - sg * (p.az || 0), near = to && g.recvBounced && sg * (p.z - g.ball.z) < 0.5; p.tx = to ? to.x : p.tx * 0.97; p.tz = sg * (near ? lim - 0.3 : lim); }
+          E.update(g, 1 / 60); for (const e of g.events) if (e.kind === 'hit') { out.hits++; P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive'; } g.events.length = 0; see();
+        }
+        out.rally.push([`${w}×${h}`, worst]);
+      }
+      const say = (a) => a.map(([n, v]) => `${n} ${v > 0 ? '超出' : '離邊'} ${Math.abs(v).toFixed(0)}`).join('、');
+      ok(out.drag.every(([, v]) => v <= 0), `兩人共用一台：手指很快拉到自己後面的角落，兩支球拍都整支看得到（像素：${say(out.drag)}）`);
+      ok(out.rally.every(([, v]) => v <= 0) && out.hits > 300, `兩人共用一台：都站到最後面對打（${out.hits} 拍），兩支球拍一直看得到（像素：${say(out.rally)}）`);
+      ok(out.room.every(([, x, z, same]) => same && x >= 1.05 && z >= HZ + E.FAR.far), `兩人共用一台：還是退得到拉球的地方，兩個人一樣遠（左右、離網幾公尺：${out.room.map(([n, x, z]) => `${n} ${(+x).toFixed(2)}、${(+z).toFixed(2)}`).join('；')}）`);
+      const g = E.createGame('normal'); g.pad.xMax = g.pad.zMax = 1; lens(g, 390, 844).followCamera(1 / 60);
+      ok(g.pad.xMax === PAD.xMax && g.pad.zMax === PAD.zMax, '從身後看的時候（跟 R-11 打、連線）鏡頭會跟著人，走動範圍不變');
     }
   }
 }
