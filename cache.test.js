@@ -65,7 +65,7 @@ async function newVersion() {
     const el = (hidden) => ({ hidden, textContent: '', on: {}, addEventListener(k, f) { this.on[k] = f; } }), S = { gets: 0, reloads: 0, now: 1e12, tick: () => {}, on: {} };
     const els = { css: { textContent: css }, menu: el(false), pauseMenu: el(true), endMenu: el(true), bNew: el(true) };
     S.site = Object.assign({ body: page, at: T1, ok: true }, o.site); S.els = els; S.net = { role: null };
-    S.doc = { currentScript: { textContent: js }, scripts: tags.map((t) => ({ getAttribute: () => `${t[1]}?v=${t[2]}` })).concat({ getAttribute: () => null }, { getAttribute: () => 'https://example.com/x.js?v=1' }), lastModified: local(T1), hidden: false, addEventListener: (k, f) => { S.on[k] = f; } };
+    S.doc = { currentScript: { textContent: js }, scripts: tags.map((t) => ({ getAttribute: () => `${t[1]}?v=${t[2]}` })).concat({ getAttribute: () => null }, { getAttribute: () => 'https://example.com/x.js?v=1' }), lastModified: local(o.mine || T1), hidden: false, addEventListener: (k, f) => { S.on[k] = f; } };
     const fetchIt = async (url, opt) => { S.gets++; S.url = url; S.opt = opt; if (S.site.down) throw new TypeError('Failed to fetch'); const n = S.site; return { ok: n.ok, status: n.ok ? 200 : 503, headers: { get: (k) => (k.toLowerCase() === 'last-modified' ? n.at : null) }, text: async () => n.body }; };
     const clock = { now: () => S.now, parse: Date.parse };
     new Function('$', 'document', 'location', 'fetch', 'net', 'Date', 'setInterval', src)((id) => els[id], S.doc, { protocol: o.file ? 'file:' : 'https:', href: 'https://example.com/r11/?room=1234#x', reload: () => { S.reloads++; } }, fetchIt, S.net, clock, (f) => { S.tick = f; return 1; });
@@ -86,6 +86,8 @@ async function newVersion() {
   const old = (a, b) => seen(swap(a, b), T2, false);
   ok(await old('--accent: ', '--accent:  ') && await old("'use strict';", "'use strict'; ") && await old(`engine.js?v=${tags[0][2]}`, 'engine.js?v=00000000'), '一打開就是瀏覽器留著的舊網頁，也會提醒');
   ok(!(await seen(NEW, T0)), '抓到的反而比較舊（有些伺服器還沒換新）不提醒');
+  S = open({ mine: 'Sat, 26 Dec 2026 02:00:02 GMT' }); await S.pass(5); S.site = { body: NEW, at: T2, ok: true }; await S.pass(200);
+  ok(S.show(), '同一次上線，不同伺服器的更新時間會差幾秒，還是認得是同一版');
   const quiet = []; for (const site of [{ down: true }, { ok: false, body: NEW, at: T2 }, { ok: true, body: '<html><title>Wi-Fi 登入</title></html>', at: T2 }, { ok: true, body: '', at: T2 }]) { S = open(); await S.pass(5); S.site = site; await S.pass(300); quiet.push(S.show()); }
   ok(quiet.every((v) => !v), '沒有網路、伺服器出錯、被轉到 Wi-Fi 登入頁時不提醒，也不會出錯');
   S = open(); S.site.down = true; await S.pass(60); S.site = { body: swap(`engine.js?v=${tags[0][2]}`, 'engine.js?v=00000000'), at: T2, ok: true }; await S.pass(130);
