@@ -1,6 +1,6 @@
 ---
 name: new-skin
-description: 新增一個 R-11 對手造型（動漫風原創角色）到 skins.js，畫出所有表情、指定打法並跑測試。使用者想要新造型、新角色外觀或新皮膚時使用。
+description: 新增一個 R-11 對手造型（動漫風原創角色）：在 skins.js 畫 2D 的樣子和所有表情、在 models/cast.py 做 3D 模型、指定打法並跑測試。使用者想要新造型、新角色外觀或新皮膚時使用。
 argument-hint: [造型的主題或描述]
 ---
 
@@ -21,5 +21,10 @@ argument-hint: [造型的主題或描述]
 4. 眼睛、眉毛、嘴巴、腮紅、得分和失分的特效都由共用的畫法處理，確認每種狀態都看得出差別：平常、`st.blink` 眨眼、`st.focus` 專注（眼睛跟著 `st.look` 左右看）、`st.mood === 'happy'` 剛得分、`st.mood === 'sad'` 剛失分、`st.serving` 發球中。
 5. 會晃動的部分用檔案裡的 `wiggle()`，它在 `st.reduced` 時會自動停止。
 6. 把新造型加進檔案最下面的 `LIST`。
-7. 跑 `npm test`：`skins.test.js` 檢查高度和說明，`selfplay.test.js` 檢查這個打法也是「難度越高 R-11 得分越多」，全部通過才算完成。超出高度限制時，把頭頂的東西往下移或縮小。
-8. 告訴使用者怎麼預覽：用瀏覽器打開 `index.html`，在「對手造型」選新造型；比賽中按暫停也能切換。
+7. 做 3D 模型（遊戲預設用 3D 畫面，每個造型都要有）：
+   - 在 `models/cast.py` 複製一個最像的造型，函式名稱就是 `id`，顏色和特徵照 2D 的立繪；加進最下面的 `CAST`。衣服用 `shirt`、`shorts`、`skirt`，頭髮用 `Hair` 的 `cap`（頭皮）、`lock`（一撮）、`curtain`（後髮），馬尾、圍巾、尾巴用 `P.chain()`。臉不用做，會直接用 `drawFace` 畫的五官。
+   - 衣服維持一般運動服，裙子裡面一定要有短褲（`under_shorts`）。
+   - 照 `models/build.py` 最上面的說明裝 Blender 的 Python 套件和字型，跑 `python models/build.py <id>`，再跑 `node cache.test.js --fix`。
+   - 用瀏覽器實際看：平常、開心、難過、蹲低、正反手擊球，頭髮有沒有穿過臉、腿有沒有從衣服裡穿出來。
+8. 跑 `npm test`：`skins.test.js` 檢查高度、說明和臉的範圍，`view3d.test.js` 檢查模型的大小和三角形數量，`selfplay.test.js` 檢查這個打法也是「難度越高 R-11 得分越多」，全部通過才算完成。超出高度限制時，把頭頂的東西往下移或縮小。
+9. 告訴使用者怎麼預覽：用瀏覽器打開 `index.html`，在「對手造型」選新造型；比賽中按暫停也能切換，「3D 畫面」可以開關，兩種都看一下。

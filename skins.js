@@ -258,6 +258,28 @@
       c.save(); c.globalAlpha = 1 - p; sweat(c, -15 - p * 3, -76 - p * 2, 0.5); sweat(c, 17.6 + p * 3, -82 - p * 2, 0.45); c.restore();
     }
   }
+  // 3D 模型的臉：只畫五官（瀏海的影子、眉毛、眼睛、鼻子、腮紅、嘴巴、貓鬍鬚或OK繃），底色是透明的，view3d.js 貼到頭的模型上
+  function drawFace(c, skin, st) {
+    const P = skin.look, S = P.skin;
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    c.save(); facePath(c); c.clip();
+    if (st.mood === 'sad') { c.fillStyle = vg(c, -84, -60, 'rgba(95,105,205,0.5)', 'rgba(95,105,205,0)'); c.fillRect(-14, -86, 28, 27); }
+    c.restore();
+    for (const e of [-1, 1]) eye(c, st, e * 5.9, -64.6, e, P.eye);
+    c.beginPath(); c.moveTo(0.35, -60.6); c.lineTo(-0.15, -59.3); line(c, S.line, 0.4);
+    blush(c, st, P);
+    mouth(c, st, P);
+    if (P.face) P.face(c, st, P);
+    brows(c, st, P);
+    c.restore();
+  }
+  // 3D 模型旁邊的表情效果（閃光、愛心、冒汗、「z」），畫在 2D 畫布上；座標跟立繪一樣
+  function drawMood(c, skin, st) {
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    effects(c, st, skin.look);
+    if (skin.look.doze) skin.look.doze(c, st);
+    c.restore();
+  }
   function drawHead(c, st, P) {
     const S = P.skin, H = P.hair;
     for (const e of [-1, 1]) { ell(c, e * 12.7, -64, 1.9, 3.1); fill(c, S.base2); line(c, S.line, 0.35); ell(c, e * 12.9, -64, 0.8, 1.7); fill(c, S.shade); }
@@ -358,7 +380,7 @@
   // 把角色設定包成 draw() 用的造型物件
   function person(P) {
     return {
-      id: P.id, name: P.name, title: P.title, desc: P.desc, style: P.style, arm: P.arm,
+      id: P.id, name: P.name, title: P.title, desc: P.desc, style: P.style, arm: P.arm, look: P,
       // 全身模式用的顏色：皮膚、褲裙、襪子、鞋子
       pal: { skin: P.skin, legs: P.legs },
       legs(c, st) { drawLegs(c, st, P); },
@@ -735,7 +757,8 @@
         c.quadraticCurveTo(-13.2, -57, -15, -54); c.quadraticCurveTo(-18.2, -59, -16.2, -66); c.closePath();
       }, P.hair);
     },
-    front(c, st) {
+    front(c, st) { this.doze(c, st); },
+    doze(c, st) {
       if (st.mood !== 'idle' || st.focus || st.serving) return;
       for (let i = 0; i < 2; i++) {
         const p = st.reduced ? 0.3 + i * 0.4 : (st.t / 1800 + i * 0.5) % 1;
@@ -814,6 +837,6 @@
     c.restore();
   }
 
-  const API = { list: LIST, byId, draw, drawPart };
+  const API = { list: LIST, byId, draw, drawPart, drawFace, drawMood };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.R11Skins = API;
 })(this);
