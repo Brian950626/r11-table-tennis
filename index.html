@@ -15,6 +15,7 @@
   --f-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
   --f-num: "Saira Condensed", "Arial Narrow", "Noto Sans TC", sans-serif;
   color-scheme: dark;
+  --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); /* 手機橫拿時左右的瀏海，fitTopCamera 會讀 */
 }
 html { height: 100%; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); background: #0c1024; }
 *, *::before, *::after { box-sizing: border-box; }
@@ -516,6 +517,8 @@ button { font: inherit; color: inherit; }
   //   long：長的那一邊至少拍到幾公尺，兩個人才都退得到拉球的地方
   //   y：拍子舉起來的高度，越高在畫面上越靠外面　pad：拍面半徑，加上引拍時往外伸的
   const TOP = { long: 4.9, y: 0.25, pad: 0.16 }, topMax = { x: PAD.xMax, z: PAD.zMax };
+  // 手機橫拿時，左右被瀏海佔掉幾像素（env() 只能從 CSS 讀）
+  const notch = () => { const s = getComputedStyle(gameEl); return Math.max(parseFloat(s.getPropertyValue('--sl')) || 0, parseFloat(s.getPropertyValue('--sr')) || 0); };
   function fitTopCamera() {
     cam.rot = W > H * 1.05;
     cam.x = 0; cam.z = 0; cam.y = 4.2; cam.pitch = Math.PI / 2; sp = 1; cp = 0;
@@ -532,7 +535,7 @@ button { font: inherit; color: inherit; }
     f = f0 * cam.y;
     const reach = (px) => (px / f0) * (1 - TOP.y / cam.y) - TOP.pad;
     topMax.x = clamp(reach(cam.rot ? Math.min(cy0, H - cy0) : W / 2), 1.05, PAD.xMax);
-    topMax.z = clamp(reach(cam.rot ? W / 2 : H / 2), PAD.serveZ, PAD.zMax);
+    topMax.z = clamp(reach(cam.rot ? W / 2 - notch() : H / 2), PAD.serveZ, PAD.zMax);
   }
   function fitCamera() {
     const pvp = isLocalPvp();
@@ -922,7 +925,7 @@ button { font: inherit; color: inherit; }
   // 這裡只決定姿勢：重心、轉腰、手臂（兩節關節反推）、腳步（腳踩穩了才換腳，不會在地上滑）。
   // 骨架先在「自己的視角」算（X 朝自己右手邊、Z 朝自己背後、臉朝 -Z），最後才轉成世界座標。
   // 玩家畫成火柴人：一條深色外框加一條亮色線，再加圓頭和球拍。不用漸層，每幀畫起來很快，動作也看得最清楚
-  const PL = { stick: '#ffb627', ink: 'rgba(12,14,30,0.85)', wood: '#c99357', red: '#d7263d', black: '#1b1b22' };
+  const PL = { stick: '#ffb627', ink: 'rgba(12,14,30,0.85)', wood: '#c99357', red: '#d7263d', black: '#1b1b22', tape: '#fff7e6' };
   const PL2 = Object.assign({}, PL, { stick: '#3ee6cf' }); // 兩人對打的玩家 2：青綠色
   const v3 = (x, y, z) => ({ x, y, z });
   const vadd = (a, b, k) => v3(a.x + b.x * (k === undefined ? 1 : k), a.y + b.y * (k === undefined ? 1 : k), a.z + b.z * (k === undefined ? 1 : k));
@@ -1192,11 +1195,12 @@ button { font: inherit; color: inherit; }
     ctx.beginPath(); ctx.arc(Hd.x, Hd.y, r, 0, Math.PI * 2);
     ctx.fillStyle = pal.stick; ctx.fill(); ctx.strokeStyle = pal.ink; ctx.lineWidth = 2; ctx.stroke();
     sticks([[K.shR, K.elR, K.handR]]);
-    if (!top) drawBlade(K, K.handR); // 球拍最後畫，玩家一定看得到自己的拍子
+    if (!top) drawBlade(K, K.handR, true); // 球拍最後畫，玩家一定看得到自己的拍子
   }
   // 球拍：拍柄從手伸到拍面，拍面照朝向壓扁（側著看會變窄，但至少留一半寬，一定看得到）。
   // 正手打球那面是紅的、反手那面是黑的：看得到打球面就是那個顏色，從背後看到的是另一面
-  function drawBlade(K, hd) {
+  // own：自己的球拍多一圈亮邊（跟 3D 一樣），黑色那面疊在深色地板、暗的角落上也看得到
+  function drawBlade(K, hd, own) {
     const A = proj(hd.x, hd.y, hd.z), B = proj(K.blade.x, K.blade.y, K.blade.z), n = K.dirs.face;
     const neck = vlerp(hd, K.blade, 0.42), N = proj(neck.x, neck.y, neck.z);
     ctx.strokeStyle = PL.wood; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, 0.03 * A.s);
@@ -1206,7 +1210,7 @@ button { font: inherit; color: inherit; }
     const red = K.fh ? see < 0 : see >= 0;
     ctx.beginPath(); ctx.ellipse(B.x, B.y, r * Math.max(0.5, Math.abs(see)), r, ang, 0, Math.PI * 2);
     ctx.fillStyle = red ? PL.red : PL.black; ctx.fill();
-    ctx.lineWidth = Math.max(1.5, 0.012 * B.s); ctx.strokeStyle = red ? '#5c2a17' : PL.red; ctx.stroke();
+    ctx.lineWidth = Math.max(own ? 2 : 1.5, (own ? 0.016 : 0.012) * B.s); ctx.strokeStyle = own ? PL.tape : red ? '#5c2a17' : PL.red; ctx.stroke();
   }
 
   // ---------------- the opponent: full body ----------------
