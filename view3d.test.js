@@ -2,7 +2,7 @@
 //   1. 每個造型（和玩家）的模型檔：資料完整、三角形數量和檔案大小在上限內
 //   2. 3D 的鏡頭跟 index.html 的 proj() 投影到同一個像素（準星、火花畫在另一張畫布上，差一點就對不起來）
 //   3. 骨頭跟著姿勢走：關節對得準、手腳不會被拉長或壓扁、球拍的紅面朝對的方向、拍面不會側成一條線
-//      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌
+//      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿時球拍不會跑出畫面（followCamera）
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
 //   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
 // 執行：node view3d.test.js
@@ -209,6 +209,50 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
     off.sort((a, b) => a - b);
     ok(low.p > 0 && low.r > 0, `打了 ${(frames / 60).toFixed(0)} 秒，球拍伸在球桌上方時一直在桌面上面（拍面中心最低：玩家 ${(low.p * 100).toFixed(1)}、R-11 ${(low.r * 100).toFixed(1)} 公分）`);
     ok(off.length > 60 && off[off.length >> 1] < 0.02 && off[Math.floor(off.length * 0.95)] < 0.12, `擊球那一刻，畫面上的球拍就在引擎裡球拍的位置（${off.length} 次，一般差 ${(off[off.length >> 1] * 100).toFixed(1)} 公分）`);
+
+    // 看得到自己的球拍：鏡頭（2D 和 3D 共用）要讓整支球拍一直在畫面裡。手機直拿時畫面窄，退到最後面的角落、很快地拉過去都要看得到
+    const camSrc = (html.match(/ {2}const cam = [\s\S]*? {2}function followCamera\(dt\) \{[\s\S]*?\n {2}\}\n/) || [])[0], PAD = E.PAD, none = () => {};
+    ok(camSrc, 'index.html 有 fitCamera() 和 followCamera()');
+    const lens = (game, w, h) => new Function('E', 'game', 'clamp', 'HX', 'HZ', 'FLOOR', 'PAD', 'gameEl', 'isLocalPvp', 'd3', 'buildArena', 'buildTable', 'buildNet', camSrc + `\nW = ${w}; H = ${h}; fitCamera();\nreturn { cam, proj, followCamera };`)(
+      E, game, (v, a, b) => (v < a ? a : v > b ? b : v), HX, HZ, FLOOR, PAD, { classList: { toggle: none } }, () => false, { live: true }, none, none, none);
+    const watch = (game, sizes) => { // 同一場球給好幾種螢幕看：out 是拍面超出左右邊最多幾像素（負的是還有空間），gone 是看不到拍面中心多久，side 是鏡頭左右最多移多少，table 是桌角離左右邊最近幾像素
+      const P = poses(game), S = sizes.map(([w, h]) => ({ w, name: `${w}×${h}`, C: lens(game, w, h), out: -Infinity, gone: 0, side: 0, table: Infinity, xs: [] })); let t = 0;
+      return { S, P, see() {
+        t += 1000 / 60; const b = P.playerPose(game.pad, t).blade;
+        for (const v of S) {
+          v.C.followCamera(1 / 60); const q = v.C.proj(b.x, b.y, b.z);
+          v.out = Math.max(v.out, q.x + 0.08 * q.s - v.w, 0.08 * q.s - q.x); if (q.x < 0 || q.x > v.w) v.gone += 1 / 60;
+          for (const x of [-HX, HX]) for (const z of [-HZ, HZ]) { const c = v.C.proj(x, 0, z); v.table = Math.min(v.table, c.x, v.w - c.x); }
+          v.side = Math.max(v.side, Math.abs(v.C.cam.x)); v.xs.push(v.C.cam.x);
+        }
+      } };
+    };
+    const drag = (sizes, path) => { // 手指照 path 拖：[x, z, 幾秒拉到]
+      const g = E.createGame('normal', { rng: rand(1) }), p = g.pad, W = watch(g, sizes); g.phase = 'rally'; g.hitter = 'p'; p.z = PAD.restZ; let at = [p.x, p.z];
+      for (const [x, z, sec] of path) { const n = Math.round(sec * 60); for (let i = 1; i <= n; i++) { p.tx = at[0] + (x - at[0]) * i / n; p.tz = at[1] + (z - at[1]) * i / n; E.movePad(p, 1 / 60, PAD.zMin, PAD.zMax); E.updateBody(p, 1 / 60); W.see(); } at = [x, z]; }
+      return W.S;
+    };
+    const PHONES = [[320, 568], [390, 844], [768, 1024]], WIDE = [[844, 390], [1280, 800]], px = (S) => S.map((v) => `${v.name} ${v.out > 0 ? `超出 ${v.out.toFixed(0)} 像素，看不到 ${v.gone.toFixed(1)} 秒` : `離邊 ${(-v.out).toFixed(0)} 像素`}`).join('、');
+    for (const [name, sg] of [['右', 1], ['左', -1]]) {
+      const S = drag(PHONES, [[0, PAD.restZ, 0.5], [sg * PAD.xMax, PAD.zMax, 0.18], [sg * PAD.xMax, PAD.zMax, 1]]);
+      ok(S.every((v) => v.out <= 0 && v.table > 0), `手指很快拉到${name}後方的角落，整支球拍和整張球桌都在畫面裡（球拍 ${px(S)}）`);
+    }
+    {
+      const g = E.createGame('hard', { rng: rand(734) }), bot = BOT.create({ rng: rand(733), mix: { smash: 0.1, chop: 0.1, loop: 0.4, far: 0.9 } }), W = watch(g, PHONES.concat(WIDE));
+      for (let i = 0; i < 60 * 150 && g.phase !== 'over'; i++) { bot.step(g, 1 / 60); E.update(g, 1 / 60); for (const e of g.events) if (e.kind === 'hit') W.P.lastStroke[e.who] = W.P.FOLLOW[e.type] ? e.type : 'drive'; g.events.length = 0; W.see(); }
+      const [S, wide] = [W.S.slice(0, PHONES.length), W.S.slice(PHONES.length)];
+      ok(S.every((v) => v.out <= 0 && v.table > 0), `常常退台打一局，手機直拿時整支球拍和整張球桌一直在畫面裡（球拍 ${px(S)}；桌角離邊 ${S.map((v) => v.table.toFixed(0)).join('、')}）`);
+      ok(wide.every((v) => v.out <= 0 && v.side === 0), `電腦和手機橫拿本來就看得到，鏡頭不左右移（${px(wide)}）`);
+    }
+    {
+      const near = drag(PHONES, [[HX, 1.3, 0.3], [-HX, 2, 0.3], [HX, 1.62, 0.3], [0, 1.62, 0.5]]);
+      ok(near.every((v) => v.side === 0), '在球桌的寬度裡打，鏡頭不左右移（跟以前一樣）');
+      const swing = []; for (let i = 0; i < 6; i++) swing.push([1, 1.9, 0.2], [1.25, 1.7, 0.2]);
+      const S = drag(PHONES, [[1.25, 1.7, 0.4], [1.25, 1.7, 0.6], ...swing]), move = S.map((v) => { const a = v.xs.slice(-144); return Math.max(...a) - Math.min(...a); });
+      ok(move.every((m) => m < 0.05), `在旁邊連續揮拍，畫面不會跟著左右晃（最多 ${(Math.max(...move) * 100).toFixed(1)} 公分）`);
+      const home = drag(PHONES, [[1.25, 3.9, 0.3], [1.25, 3.9, 0.5], [0, 1.62, 0.4], [0, 1.62, 2]]).map((v) => Math.abs(v.C.cam.x));
+      ok(home.every((m) => m < 0.005), `回到球桌前 2 秒內，鏡頭移回正中間（差 ${(Math.max(...home) * 100).toFixed(1)} 公分）`);
+    }
   }
 }
 
