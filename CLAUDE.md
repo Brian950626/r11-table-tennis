@@ -21,11 +21,11 @@
 | `bot.js` | 測試機器人：代替玩家操控球拍（掛在 `window.R11Bot`），`selfplay.test.js`、`compare.js` 和觀戰模式共用。**不能碰 DOM** |
 | `compare.js` | 自動對打數據比較：回合長度、球種、球速、過網高度、落點、擊球離端線多遠 |
 | `online.js` | 連線對戰的資料（掛在 `window.R11Online`）：房主的快照、轉成加入者視角、檢查對方送來的資料。**不能碰 DOM 也不碰網路**，`online.test.js` 會直接 `require` 它 |
-| `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）；CSS 和主程式都在這個檔案裡 |
+| `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）、新版本提醒；CSS 和主程式都在這個檔案裡 |
 | `view3d.js` | 3D 畫面：用 WebGL2 把 `models/` 的模型畫出來（掛在 `window.R11View3D`）。前半（鏡頭、骨架、會飄的頭髮）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；後半的 `create()` 才用到畫布 |
 | `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍、共用的身體和玩家；每個造型一個檔案，選到才下載 |
 | `models/*.py` | 做模型的程式（Blender 的 `bpy`）：`cast.py` 每個造型的頭髮和衣服、`people.py` 共用的身體和衣服頭髮的做法、`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js` |
-| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面、快取版本號八組測試 |
+| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面、快取版本號（和新版本提醒）八組測試 |
 | `.github/workflows/test.yml` | push 到 `main` 和每個 Pull Request 都會自動跑 `npm test` |
 
 ## 座標
@@ -86,6 +86,10 @@
 - 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」（看 R-11 拿到的分數比例，簡單 < 普通 < 困難 < 極難）都必須仍然成立，`selfplay.test.js` 會檢查。
 - 造型必須是原創設計，不要畫現有的動漫角色、髮型組合、制服、吉祥物或品牌圖案，這個遊戲會公開在網路上。
 - `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。`models/*.js` 的版本號寫在 `MODELS`。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
+- 新版本提醒（`index.html` 的「新版本提醒」那一段）：選單、暫停、結束畫面開著時，隔一陣子抓一次 `index.html` 來比，不一樣就顯示 `#bNew`「有新版本，點一下更新」，按了才重新載入。比賽中不抓，連線中不顯示，`file://` 不作用。
+  - 比的是整份 `index.html`（.js 有改的話，裡面的 `?v=` 也會跟著變），所以不用另外改版本號；只改文件或測試時不會跳提醒。
+  - 一打開就是瀏覽器留著的舊網頁時，靠「正在跑的 CSS、主程式、各個 .js 的版本號在不在新的那一份裡」判斷，所以 `<style>` 要留著 `id="css"`，主程式要留在 `index.html` 裡。
+  - `.new-ver` 浮在畫面最上面、不佔位置（出現時按鈕才不會移動）；什麼時候看得到靠 CSS 的 `~`，在 HTML 裡要放在三個畫面後面、成績前面。
 - 改完任何程式都要跑 `npm test`，全部通過才算完成。
 
 ## Git 流程

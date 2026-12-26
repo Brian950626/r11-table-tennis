@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=Saira+Condensed:wght@600;700;800&display=swap">
-<style>
+<style id="css">
 /* Layout: one-screen arena. The canvas is the court; the scoreboard rides on top like a courtside flip scorer. */
 :root {
   --bg: #0c1024; --panel: #151a34; --panel-2: #1e2448; --line: #2d3662; --fg: #eef1fb; --muted: #a2aacb;
@@ -99,6 +99,14 @@ button { font: inherit; color: inherit; }
 
 .overlay { position: absolute; inset: 0; display: grid; place-items: start center; overflow: auto; touch-action: pan-y; background: rgba(8, 10, 24, 0.6); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
   padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+/* 有新版本的提醒：浮在選單、暫停、結束畫面上面。不佔位置，出現時底下的按鈕不會移動；捲到哪裡都看得到。
+   寫在這三個畫面後面，所以用 ~ 就能只在它們打開時出現 */
+.new-ver { position: absolute; top: 6px; left: 0; right: 0; display: grid; justify-items: center; pointer-events: none; }
+.new-ver button { display: none; position: relative; min-height: 30px; padding: 4px 15px; border: 0; border-radius: 999px; background: var(--teal); color: #04201c; font-size: 14px; font-weight: 900; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); cursor: pointer; pointer-events: auto; }
+.new-ver button::after { content: ""; position: absolute; inset: -6px -8px -8px; } /* 手指點的範圍比看到的大一點 */
+.new-ver small { display: none; font-size: inherit; }
+#menu:not([hidden]) ~ .new-ver button, #pauseMenu:not([hidden]) ~ .new-ver button, #endMenu:not([hidden]) ~ .new-ver button { display: block; }
+#pauseMenu:not([hidden]) ~ .new-ver small { display: inline; }
 .card { margin-block: auto; width: min(100%, 430px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px 20px 20px; display: grid; gap: 16px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45); }
 .kicker { font-family: var(--f-num); font-weight: 700; font-size: 13px; letter-spacing: 0.18em; color: var(--teal); margin: 0; }
 .card h1, .card h2 { font-weight: 900; margin: 0; line-height: 1.2; letter-spacing: 0.02em; text-wrap: balance; }
@@ -391,6 +399,8 @@ button { font: inherit; color: inherit; }
       <button class="secondary" id="bChange" type="button">換難度或造型</button>
     </div>
   </div>
+
+  <div class="new-ver" role="status"><button id="bNew" type="button" hidden>有新版本，點一下更新<small>（這場要重打）</small></button></div>
 
   <div class="overlay" id="recMenu" hidden role="dialog" aria-modal="true" aria-labelledby="recTitle">
     <div class="card">
@@ -2852,6 +2862,41 @@ button { font: inherit; color: inherit; }
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeRecords(); });
   } else $('bRecords').hidden = true;
+
+  // ---------------- 新版本提醒 ----------------
+  // 網頁開著時不會自己換成新版，瀏覽器也可能拿出 10 分鐘內的舊網頁。選單、暫停、結束畫面開著時，隔一陣子抓一次 index.html 來比，
+  // 網站上的比較新、內容也不一樣，就顯示 #bNew（什麼時候看得到、放在哪裡寫在 CSS 的 .new-ver）。比賽中不抓。
+  const NEWVER = { first: 2000, every: 120000 }; // 打開網頁多久後看第一次、之後多久看一次（毫秒）
+  // 正在跑的這一份：CSS、這段主程式、各個 .js 的版本號（3D 模型的寫在主程式裡）。要在載入當下記，currentScript 之後就拿不到
+  const ownCode = [$('css'), document.currentScript], ownJs = [...document.scripts].map((s) => s.getAttribute('src') || '').filter((s) => /^[\w-]+\.js\?v=/.test(s));
+  let pageAt = Date.now() - NEWVER.every + NEWVER.first, pageSeen = '', pageNew = false;
+  // no-cache：問伺服器有沒有變，沒變就不重新下載；變了也會更新瀏覽器留的那一份，重新載入時一定拿到新的
+  async function fetchPage() {
+    const r = await fetch(location.href.split('#')[0], { cache: 'no-cache' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return { text: (await r.text()).replace(/\r\n?/g, '\n'), at: Date.parse(r.headers.get('last-modified')) };
+  }
+  async function checkPage() {
+    pageAt = Date.now();
+    try {
+      const { text, at } = await fetchPage();
+      if (!text.includes('id="game"') || at < Date.parse(document.lastModified)) return; // 不是這個遊戲（Wi-Fi 登入頁），或還沒換新的伺服器
+      pageNew = (!!pageSeen && pageSeen !== text) || !ownCode.map((e) => e.textContent).concat(ownJs).every((s) => text.includes(s));
+      pageSeen = text;
+    } catch (e) { /* 沒有網路，下次再看 */ }
+  }
+  if (location.protocol !== 'file:') {
+    setInterval(() => {
+      $('bNew').hidden = !pageNew || !!net.role; // 連線中重新載入會斷線，先不顯示
+      const idle = !$('menu').hidden || !$('pauseMenu').hidden || !$('endMenu').hidden;
+      if (idle && !pageNew && !document.hidden && Date.now() - pageAt >= NEWVER.every) checkPage();
+    }, 1000);
+    document.addEventListener('visibilitychange', () => { pageAt = 0; }); // 從別的 App 切回來時馬上看一次
+  }
+  $('bNew').addEventListener('click', async () => {
+    $('bNew').textContent = '更新中…';
+    try { await fetchPage(); location.reload(); } catch (e) { $('bNew').textContent = '連不上網路，等一下再試'; }
+  });
 
   // ---------------- boot ----------------
   function boot(data) {
