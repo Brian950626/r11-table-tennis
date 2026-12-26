@@ -198,6 +198,31 @@ for (let k = 0; k < 400 && lets2 < 3; k++) {
 }
 ok(lets2 > 0 && kept2, '玩家 2 發球擦網落在對面 → 重發，比分不變，還是玩家 2 發');
 
+// 兩人共用一台時鏡頭不會跟著人走：每支球拍可以另外設最遠走到哪（pad.xMax、pad.zMax），自動對準也不會把球拍帶到外面
+{
+  const roam = (lim) => {
+    const x = pvp(); x.phase = 'rally';
+    for (const p of [x.pad, x.pad2]) Object.assign(p, lim);
+    Object.assign(x.pad, { tx: 9, tz: 9 }); Object.assign(x.pad2, { tx: -9, tz: -9 });
+    for (let i = 0; i < 120; i++) { Object.assign(x.ball, { x: 0, y: 3, z: 0, vx: 0, vy: 0, vz: 0 }); E.update(x, 1 / 60); }
+    return [x.pad.x, x.pad.z, -x.pad2.x, -x.pad2.z];
+  };
+  const all = roam({}), near2 = roam({ xMax: 1.05, zMax: 2.2 }), is = (a, w) => a.every((v, i) => Math.abs(v - w[i % 2]) < 0.01);
+  ok(is(all, [E.PAD.xMax, E.PAD.zMax]), `沒有另外設：兩個人最遠都可以走到 PAD 的範圍（${all.map((v) => v.toFixed(2)).join('、')}）`);
+  ok(is(near2, [1.05, 2.2]), `設了 xMax 1.05、zMax 2.2：兩個人最遠都只走到那裡（${near2.map((v) => v.toFixed(2)).join('、')}）`);
+  for (const [name, from, sg] of [['玩家 1', 'r', 1], ['玩家 2', 'p', -1]]) {
+    const x = pvp({ rng: mulberry32(9) }), who = sg > 0 ? 'p' : 'r', me = sg > 0 ? x.pad : x.pad2; x.events.length = 0;
+    rallyFrom(x, from, { x: 0, y: 0.35, z: -sg * 1.5 }, { x: 0.1 * sg, z: sg * 1.25 }, 0.45);
+    const s = Object.assign({}, x.ball), ev = []; let up = false, front = 0; // front：完美時機的範圍從離網多遠開始
+    while (!front) { ev.length = 0; E.stepBall(s, 1 / 1000, ev); if (ev.some((e) => e.type === 'bounce')) up = true; if (up && Math.abs(E.timingOf(x, s).tau) <= x.diff.perfect) front = sg * s.z; }
+    const lim = front - 0.08; Object.assign(me, { auto: true, x: 0, tx: 0, z: sg * lim, tz: sg * lim }); // 站的地方只差一點就完美
+    E.aimRecv(x, who); const free = sg * me.aim.z;
+    me.zMax = lim; E.aimRecv(x, who); const aim = sg * me.aim.z; let far = 0, hit = false;
+    for (let i = 0; i < 90 && !hit; i++) { E.update(x, 1 / 60); far = Math.max(far, sg * me.z); hit = x.events.some((e) => e.kind === 'hit' && e.who === who); }
+    ok(free > front && aim <= lim && far <= lim + 1e-9 && hit, `${name}：平常自動對準會往後帶到 ${free.toFixed(2)}；zMax 設 ${lim.toFixed(2)} 時只帶到 ${aim.toFixed(2)}，一樣打得到`);
+  }
+}
+
 const finish2 = (p, r, winner) => { const x = pvp(); x.score.p = p; x.score.r = r; x.phase = 'rally'; x.hitter = 'r'; E._test.point(x, winner, 'miss'); return x.winner; };
 ok(finish2(9, 10, 'r') === 'r', '玩家 2 拿到 11:9 獲勝');
 ok(finish2(10, 10, 'r') === null && finish2(11, 11, 'p') === null, 'Deuce 之後 10:11、12:11 都還沒結束');

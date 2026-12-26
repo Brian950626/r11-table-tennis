@@ -289,10 +289,11 @@
       phase: 'serveWait', timer: 0, hitter: 'p',
       serveOwn: false, recvBounced: false, netTouched: false, netHit: false,
       ball: { x: 0, y: 0.12, z: PAD.restZ, vx: 0, vy: 0, vz: 0, spin: 'none', spinTop: 0, spinSide: 0 },
-      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1), auto: false, az: 0, azs: 0, ax: 0, axs: 0, aim: null, recv: null },
+      // xMax、zMax：這支球拍最遠可以走到哪（離中線、離網幾公尺）。兩人共用一台時畫面拍不到那麼遠，index.html 會改小
+      pad: { x: 0, y: 0.2, z: PAD.restZ, vx: 0, vz: 0, tx: 0, tz: PAD.restZ, lock: false, swing: 0, body: newBody(1), auto: false, az: 0, azs: 0, ax: 0, axs: 0, aim: null, recv: null, xMax: PAD.xMax, zMax: PAD.zMax },
       robot: { x: 0, y: 0.2, z: ROB.zRest, plan: null, react: 0, noise: 0, lock: false, swing: 0, mood: 'idle', moodT: 0, tossHand: 0 },
       // 雙人模式玩家 2 的球拍：世界座標，在遠端（z < 0），可動範圍是 PAD 前後翻過來
-      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1), auto: false, az: 0, azs: 0, ax: 0, axs: 0, aim: null, recv: null },
+      pad2: { x: 0, y: 0.2, z: -PAD.restZ, vx: 0, vz: 0, tx: 0, tz: -PAD.restZ, lock: false, swing: 0, body: newBody(-1), auto: false, az: 0, azs: 0, ax: 0, axs: 0, aim: null, recv: null, xMax: PAD.xMax, zMax: PAD.zMax },
       rallyHits: 0, longest: 0, smashWins: 0, totalHits: { p: 0, r: 0 }, perfects: { p: 0, r: 0 }, lastPerfect: false,
       aim: { x: 0, z: -0.8 }, serveData: null, lastShot: { p: 'drive', r: 'drive' },
       hint: null, winner: null, events: [], time: 0,
@@ -682,7 +683,7 @@
   }
   // 前後自動對準：球在 who 這一邊彈起後、還打得到的那一段路（每一點的位置、時機、是不是退台）
   function recvPath(g, who) {
-    const sg = who === 'r' ? -1 : 1, side = who, zc = HZ + FAR.far;
+    const sg = who === 'r' ? -1 : 1, side = who, zc = HZ + FAR.far, zMax = padOf(g, who).zMax;
     const s = Object.assign({}, g.ball), ev = [], pts = [];
     let bounced = false, done = false;
     for (let t = 0; t < 3 && !done; t += 1 / 240) {
@@ -694,7 +695,7 @@
       }
       if (done || !bounced) continue;
       const z = sg * s.z;
-      if (sg * s.vz > 0 && z >= PAD.zMin && z <= PAD.zMax && s.y > lowest(s) && s.y < 0.9) pts.push({ x: s.x, y: s.y, z: s.z, depth: z, far: z > zc, tau: Math.abs(timingOf(g, s).tau) });
+      if (sg * s.vz > 0 && z >= PAD.zMin && z <= zMax && s.y > lowest(s) && s.y < 0.9) pts.push({ x: s.x, y: s.y, z: s.z, depth: z, far: z > zc, tau: Math.abs(timingOf(g, s).tau) });
     }
     return pts.length ? { sg, pts } : null;
   }
@@ -717,7 +718,7 @@
   function receiveZ(g, who) {
     const path = recvPath(g, who), p = padOf(g, who);
     if (!path) return null;
-    const q = pickDepth(path.pts, clamp(path.sg * p.tz, PAD.zMin, PAD.zMax), g.diff);
+    const q = pickDepth(path.pts, clamp(path.sg * p.tz, PAD.zMin, p.zMax), g.diff);
     return { x: q.x, z: q.z };
   }
   // 對方擊球（或發球）後，記下接球的人這一球打得到的路線；之後每幀照他站的位置重新挑（assistStep）
@@ -734,7 +735,7 @@
     const u = p.z - (p.azs || 0), ux = p.x - (p.axs || 0), sg = p.recv.sg, b = g.ball;
     p.hold = !!p.aim && sg * b.vz > 0.5 && sg * (p.z - b.z) < ASSIST.lock * sg * b.vz;
     if (!p.hold) {
-      const q = pickDepth(p.recv.pts, clamp(sg * u, PAD.zMin, PAD.zMax), g.diff);
+      const q = pickDepth(p.recv.pts, clamp(sg * u, PAD.zMin, p.zMax), g.diff);
       p.aim = { x: q.x, y: q.y, z: q.z }; // 球拍會在這裡碰到球（畫面上退台時的準星）
     }
     p.az = p.aim.z - u;
@@ -859,8 +860,8 @@
       const daz = glide(p.azs || 0, p.az || 0), dax = glide(p.axs || 0, p.ax || 0);
       p.azs = (p.azs || 0) + daz; p.axs = (p.axs || 0) + dax;
       const k = 1 - Math.exp(-dt * 24);
-      const x0 = clamp(p.x + dax, PAD.xMin, PAD.xMax);
-      const nx = x0 + (clamp(p.tx + p.axs, PAD.xMin, PAD.xMax) - x0) * k;
+      const x0 = clamp(p.x + dax, -p.xMax, p.xMax);
+      const nx = x0 + (clamp(p.tx + p.axs, -p.xMax, p.xMax) - x0) * k;
       const z0 = clamp(p.z + daz, zLo, zHi);
       const nz = z0 + (clamp(p.tz + p.azs, zLo, zHi) - z0) * k;
       const a = 1 - Math.exp(-dt / 0.07);
@@ -884,8 +885,8 @@
     // 準備發球時站不遠：拿球的位置最遠到 PAD.serveZ，再遠球就不在手上了
     const srvP = g.phase === 'serveWait' && g.server === 'p', srvR = g.phase === 'serveWait' && g.server === 'r';
     if (p.recv) assistStep(g, p);
-    movePad(p, dt, PAD.zMin, srvP ? PAD.serveZ : PAD.zMax); trackPad(p, g.time); updateBody(p, dt);
-    if (pvp) { if (g.pad2.recv) assistStep(g, g.pad2); movePad(g.pad2, dt, srvR ? -PAD.serveZ : -PAD.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
+    movePad(p, dt, PAD.zMin, srvP ? PAD.serveZ : p.zMax); trackPad(p, g.time); updateBody(p, dt);
+    if (pvp) { if (g.pad2.recv) assistStep(g, g.pad2); movePad(g.pad2, dt, srvR ? -PAD.serveZ : -g.pad2.zMax, -PAD.zMin); trackPad(g.pad2, g.time); updateBody(g.pad2, dt); }
     g.robot.swing = Math.max(0, g.robot.swing - dt * 5);
     if (g.robot.moodT > 0) { g.robot.moodT -= dt; if (g.robot.moodT <= 0) g.robot.mood = 'idle'; }
     if (g.phase === 'over') return;
