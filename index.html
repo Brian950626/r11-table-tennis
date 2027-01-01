@@ -446,8 +446,8 @@ button { font: inherit; color: inherit; }
 <script src="skins.js?v=0d7b1e89"></script>
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
-<script src="cheer.js?v=3200dcd2"></script>
-<script src="view3d.js?v=ff15914f"></script>
+<script src="cheer.js?v=4c81a5c1"></script>
+<script src="view3d.js?v=caf93f5e"></script>
 <script>
 (function () {
   'use strict';
@@ -1332,7 +1332,7 @@ button { font: inherit; color: inherit; }
       kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T,
       look, glance: to(clamp((look.x - toW(hip).x) * 5, -3.5, 3.5), C && clamp(s * C.ey, -3.5, 3.5)), // glance：2D 的立繪頭不會轉，只有眼睛往那邊看（公分，往畫面右邊是正的）
       hb, hold: st.hold, poleR: W(st.bR), poleL: W(st.bL), // 3D 畫面用：正反手轉到哪裡、拿著球的程度、手肘往哪邊凸
-      cheer: C ? { w, wr, crown: W(Hd.crown), face: W(Hd.face), L: turned(A.L), R: wr ? turned(A.R) : null, pad: W(now3.pad), side: W(vnorm(faceT)), mix: cheer.mix, fist: C.fist && w > 0.5, ey: C.ey, mood: C.mood, happy: C.happy } : null, // 演出：頭和兩隻手的方向（3D 畫面用；pad、side 是沒有演出時的拍柄和拍面）、表情
+      cheer: C ? { w, wr, crown: W(Hd.crown), face: W(Hd.face), L: turned(A.L), R: wr ? turned(A.R) : null, pad: W(now3.pad), side: W(vnorm(faceT)), mix: cheer.mix, fist: C.fist && w > 0.5, ey: C.ey, mood: C.mood, shut: C.shut, happy: C.happy } : null, // 演出：頭和兩隻手的方向（3D 畫面用；pad、side 是沒有演出時的拍柄和拍面）、表情
       dirs: { toeL: ftL.dir, toeR: ftR.dir, face: W(wr ? v3(...grip[1]) : vnorm(faceT)) }, // 方向（不是位置）：腳尖、拍面（沒在揮的時候拍面朝前，看得清楚是正手還是反手）
     });
   }
@@ -1450,9 +1450,9 @@ button { font: inherit; color: inherit; }
     const sx = O.s / 100, sy = (O.y - U.y) / 100;
     // 立繪只整體縮放、平移，不斜切也不跟著轉身變窄（不會被拉歪或一直抖）：上衣的肩膀對到骨架的肩膀中心
     const scW = vlerp(K.shL, K.shR, 0.5), SC = proj(scW.x, scW.y, scW.z);
-    const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
+    const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p', C = K.cheer;
     const st = {
-      t: now, bob: 0, mood: K.cheer ? K.cheer.mood : r.mood, focus: live, blink: !reduced && now % 3600 < 120,
+      t: now, bob: 0, mood: C ? C.mood : r.mood, focus: live, blink: (!reduced && now % 3600 < 120) || !!(C && C.shut),
       look: K.glance, serving: false, freeSide: 1, freeHand: null, reduced, k: sx * dpr,
     };
     const parts = [];
@@ -1831,7 +1831,7 @@ button { font: inherit; color: inherit; }
     if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), tex: B ? B.tex : V.makeFace() }; d3.bodies.set(p, B); }
     const r = V3.poseBones(V.rig, K, { look: [K.look.x, K.look.y, K.look.z], yaw: GAZE.yaw, tilt: GAZE.tilt, down: GAZE.down, hb: K.hb, hold: K.hold, eye: o.flat ? null : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * GAZE.rate) }, B.M);
     B.M = r.M; o.face.look = r.look;
-    if (K.cheer) { o.face.mood = K.cheer.mood; o.face.focus = false; }
+    if (K.cheer) { o.face.mood = K.cheer.mood; o.face.focus = false; o.face.blink = o.face.blink || K.cheer.shut; if (o.ghost) o.ghost *= 1 - K.cheer.w; } // 演出時不用看穿身體
     V3.stepChains(B.chains, B.M, dt, now, reduced);
     return Object.assign({ skin: id, M: B.M, hand: r.hand, tex: B.tex, K }, o);
   }

@@ -328,7 +328,7 @@ float hole(vec3 P, vec3 E) {
   float d = dot(uPad.xyz - E, uFwd), k = dot(P - E, uFwd);
   vec3 q = E + (P - E) * d / k - uPad.xyz, g = uGrip - uPad.xyz; // 從眼睛經過這一點，看到球拍那麼遠時離拍面中心多遠
   float r = length(q - g * clamp(dot(q, g) / max(dot(g, g), 1e-5), 0., 1.));
-  return 1. - .84 * (1. - smoothstep(uPad.w, uPad.w * 1.5, r)) * smoothstep(0., .07, d - k);
+  return 1. - 1.2 * uGhost * (1. - smoothstep(uPad.w, uPad.w * 1.5, r)) * smoothstep(0., .07, d - k);
 }
 `;
   const FS_TOON = HEAD + SHADOW + GHOST + `in vec3 vP; in vec3 vN; in vec3 vQ; in vec3 vBase; in vec3 vShade; in vec3 vA; out vec4 o;

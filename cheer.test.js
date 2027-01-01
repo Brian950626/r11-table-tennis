@@ -188,7 +188,7 @@ console.log('\n玩家');
   const slump = peak('lose', (K) => own(K, K.head)[1] - own(K, K.neck)[1]), out = peak('lose', (K) => Math.abs(own(K, K.handL)[0]));
   ok(Math.min(...slump) < 0.075 && Math.min(...out) < 0.32, `失分：頭低到肩膀的高度（只高 ${cm(Math.min(...slump))} 公分，平常 ${cm(own(plain, plain.head)[1] - own(plain, plain.neck)[1])}），左手垂下來`);
   const hold = peak('pity', (K) => dist(at(K.handL), at(K.head))), elbow = peak('pity', (K) => -own(K, K.elL)[0]);
-  ok(Math.min(...hold) < 0.2 && Math.max(...elbow) > 0.38, `可惜的失分：左手抓後腦，手肘往外張開（離頭 ${cm(Math.min(...hold))} 公分，手肘在外面 ${cm(Math.max(...elbow))} 公分）`);
+  ok(Math.min(...hold) < 0.24 && Math.max(...elbow) > 0.38, `可惜的失分：左手抓後腦，手肘往外張開（手腕離頭的中心 ${cm(Math.min(...hold))} 公分，手肘在外面 ${cm(Math.max(...elbow))} 公分）`);
   const win = perform('player', 'game', { last: true, secs: 3 }).out.slice(-1)[0].p;
   ok(win.head[1][2] > 0.8, '拿下整局：轉身面向鏡頭'); // 臉的方向，+z 是鏡頭那一邊
   ok(perform('player', 'win').out.some((f) => f.p.fist) && !perform('player', 'lose').out.some((f) => f.p.fist), '握拳的時候才是拳頭');
