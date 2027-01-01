@@ -2,6 +2,8 @@
 
 瀏覽器桌球遊戲：玩家對打機器人 R-11，一局 11 分。純 HTML／CSS／JavaScript，沒有建置步驟、沒有 npm 套件，用瀏覽器直接打開 `index.html` 就能玩，GitHub Pages 也是直接放這些檔案。
 
+優化任務書是 `r11-upgrade-tasks.md`（動作、演出、畫面、新模式，共 8 個任務）：使用者說「做任務 N」時照它做，一次只做一個。跟這份衝突時以這份為準，並告訴使用者哪裡衝突。
+
 ## 指令
 
 - `npm test`：跑全部測試（需要 Node.js 18 以上，不用 `npm install`）
