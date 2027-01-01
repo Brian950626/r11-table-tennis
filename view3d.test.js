@@ -578,17 +578,21 @@ console.log('\n待機、墊步、腳步');
   { // 重心照人體各段的重量算（Dempster：頭頸 8%、軀幹 50%、手臂各 5%、大腿各 10%、小腿加腳各 6%）；腳尖在腳踝前面約 17 公分
     const PARTS = [[(K) => K.head, 8], [(K) => between(K.hip, between(K.shL, K.shR, 0.5), 0.45), 50], [(K) => between(K.shL, K.elL, 0.45), 2.7], [(K) => between(K.shR, K.elR, 0.45), 2.7], [(K) => between(K.elL, K.handL, 0.6), 2.3], [(K) => between(K.elR, K.handR, 0.6), 2.5], [(K) => between(K.hipL, K.kneeL, 0.43), 10], [(K) => between(K.hipR, K.kneeR, 0.43), 10], [(K) => between(K.kneeL, K.ankL, 0.5), 6], [(K) => between(K.kneeR, K.ankR, 0.5), 6]];
     const between = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }), sum = PARTS.reduce((t, x) => t + x[1], 0);
-    const over = (K, s0) => s0 * (Math.min(s0 * K.ankL.z, s0 * K.ankR.z) * s0 - PARTS.reduce((t, x) => t + x[0](K).z * x[1], 0) / sum) - 0.17, R = {}; // 超過前腳腳尖幾公尺
+    const com = (K) => PARTS.reduce((t, x) => t + x[0](K).z * x[1], 0) / sum, R = {}, ahead = {};
+    const over = (K, s0) => s0 * (Math.min(s0 * K.ankL.z, s0 * K.ankR.z) * s0 - com(K)) - 0.17; // 超過前腳腳尖幾公尺
     for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
       const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.1, chop: 0.05, loop: 0.3, far: 0.15 } }), S = stage(g);
       for (let i = 0; i < 60 * 40 && g.phase !== 'over'; i++) {
         if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
         bot.step(g, DT); E.update(g, DT); S.pose(DT);
-        for (const w of ['p', 'r']) { const K = S[w], hit = S.hits.some((e) => e.who === w), k = hit ? names[w] + (K.fh ? '正手擊球' : '反手擊球') : g.phase === 'serveWait' ? names[w] + '等發球' : null; if (k) (R[k] = R[k] || []).push(over(K, w === 'p' ? 1 : -1)); }
+        for (const w of ['p', 'r']) { const K = S[w], hit = S.hits.some((e) => e.who === w), k = hit ? names[w] + (K.fh ? '正手擊球' : '反手擊球') : g.phase === 'serveWait' ? names[w] + '等發球' : null; const s0 = w === 'p' ? 1 : -1; if (k) { (R[k] = R[k] || []).push(over(K, s0)); (ahead[k] = ahead[k] || []).push(s0 * ((K.ankL.z + K.ankR.z) / 2 - com(K)) * 100); } }
       }
     }
     const bad = Object.keys(R).map((k) => [k, Math.round(100 * R[k].filter((x) => x > 0).length / R[k].length)]);
     ok(bad.length === 6 && bad.every((x) => x[1] <= 12), `擊球和等發球時重心在腳上面，不會像快往前倒（重心超過前腳腳尖的比例：${bad.map((x) => x[0] + ' ' + x[1] + '%').join('、')}）`);
+    // 真人（同一種算法）：重心在兩隻腳踝中間的前面 6 公分，中間一半的人是 1～14 公分
+    const mid = Object.keys(ahead).map((k) => [k, ahead[k].sort((x, y) => x - y)[ahead[k].length >> 1]]);
+    ok(mid.length === 6 && mid.every((x) => x[1] >= 1 && x[1] <= 14), `重心在腳踝前面多遠跟真人一樣（1～14 公分）：${mid.map((x) => x[0] + ' ' + x[1].toFixed(0)).join('、')}`);
   }
   // ---- 4. 還原：收拍後身體先多過頭一點再穩住，不是等速滑回去；球拍照樣回到手指的位置 ----
   {

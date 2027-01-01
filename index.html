@@ -1070,10 +1070,10 @@ button { font: inherit; color: inherit; }
     }
     return out;
   }
-  // 第 t 秒時這隻腳該在哪裡：兩腳站寬，正手時右腳在後面、腳尖往外
+  // 第 t 秒時這隻腳該在哪裡：兩腳站寬，正手時右腳在後面、腳尖往外。重心落在腳踝前面 7～11 公分（真人 6，中間一半的人 1～14），腳再後面就像快往前撲
   function spot(path, s, k, t) {
     const i = Math.min(path.length - 1.001, t / AHEAD), j = Math.floor(i), A = path[j], B = path[j + 1], at = (n) => A[n] + (B[n] - A[n]) * (i - j), hb = at(2);
-    return k === 'L' ? { x: at(0) - s * 0.34, z: at(1) + s * (0.05 * hb - 0.1), yaw: 0.05 - 0.3 * hb } : { x: at(0) + s * 0.34, z: at(1) + s * (0.15 - 0.17 * hb), yaw: 0.6 - 0.3 * hb };
+    return k === 'L' ? { x: at(0) - s * 0.34, z: at(1) + s * (0.08 * hb - 0.18), yaw: 0.05 - 0.3 * hb } : { x: at(0) + s * 0.34, z: at(1) + s * (0.07 - 0.14 * hb), yaw: 0.6 - 0.3 * hb };
   }
   const gapOf = (f, h) => Math.hypot(h.x - f.x, h.z - f.z);
   // 要踩哪裡：t 秒後落地時身體會到的地方；身體快停了就直接踩到最後的位置，不用再補一步
