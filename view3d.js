@@ -238,7 +238,7 @@
         for (let i = 1; i <= c.n; i++) c.x[i] = add(c.x[i - 1], unit(sub(T[i], T[i - 1])), c.L[i - 1]);
       }
       else {
-        const steps = Math.max(1, Math.ceil(dt / 0.009)), h = dt / steps;
+        const steps = Math.ceil(dt / 0.009), h = dt / steps; // 間隔是 0 的那一格（暫停再繼續）：一步都不算，不然會除以 0，之後整場都看不到
         for (let q = 0; q < steps; q++) {
           c.x[0] = T[0].slice();
           for (let i = 1; i <= c.n; i++) {
