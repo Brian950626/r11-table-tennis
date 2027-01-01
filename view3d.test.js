@@ -386,8 +386,8 @@ console.log('\n動作檢視');
   const still = (P) => { let far = 0; for (const k of P[0].K.keys()) for (const q of P) far = Math.max(far, dist(q.K[k], P[0].K[k])); return far; }; // 每個關節最多動了幾公尺
   const WANT = { fh: ['loop', 'fh'], bh: ['loop', 'bh'], smash: ['smash', 'fh'], chop: ['chop', 'fh'], block: ['block', 'fh'], serve: ['serve', 'fh'] };
   for (const who of ['p', 'r']) {
-    for (const id of IDS) {
-      if (!act(id).name) continue;
+    for (const id of [...IDS, 'hop']) {
+      if (!act(id).name) { if (id === 'hop') ok(false, '有「分腿墊步」這個動作'); continue; }
       const R = play(id, who, 16), last = R.m.loop, full = R.seen.filter((e) => e.loop >= 1 && e.loop < last), per = (n) => full.filter((e) => e.loop === n), loops = [...Array(Math.max(0, last - 1)).keys()].map((i) => i + 1);
       const jump = Math.max(0, ...R.starts.slice(1).map((a) => Math.hypot(...a.map((v, k) => v - R.starts[0][k])))); // 每一輪開始時，球拍和身體差多少（公尺）
       const same = loops.length >= 2 && loops.every((n) => JSON.stringify(per(n).map((e) => [e.t, e.type, e.hand])) === JSON.stringify(per(loops[0]).map((e) => [e.t, e.type, e.hand]))) && jump < 0.005;
@@ -399,6 +399,10 @@ console.log('\n動作檢視');
         const after = R.poses.filter((q) => q.loop === 2 && q.since >= 0.75 && q.since <= 1.5), far = after.length ? still(after) : 9; // 待機本來就會動 4、5 公分，真的有演出才會超過 10 公分
         ok(good && same && after.length > 40, `${name[who]}的${act(id).name}：真的打到得分，之後至少再看 1.5 秒${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
         ok(!!act(id).todo === far < 0.1, `${name[who]}的${act(id).name}：得分 0.75 秒後全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
+      } else if (id === 'hop') {
+        const foe = who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === foe && h[1].kind === 'hit' && h[1].who === who; });
+        const near = R.poses.filter((q) => q.loop === 2 && q.since !== null && q.since < 0.3), up = Math.max(...near.map((q) => Math.min(q.K[10][1], q.K[11][1]))) - Math.min(...near.map((q) => Math.min(q.K[10][1], q.K[11][1]))); // 兩隻腳都離地多高
+        ok(good && same && up > 0.02, `${name[who]}的${act(id).name}：對方打一球過來，兩隻腳跳起 ${(up * 100).toFixed(1)} 公分，再把球打回去${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
       } else if (id === 'step') {
         ok(!full.length && loops.length >= 2 && jump < 0.005 && Math.max(...R.x) - Math.min(...R.x) > 0.55 && !act(id).todo, `${name[who]}的${act(id).name}：沒有球，身體左右跑 ${(Math.max(...R.x) - Math.min(...R.x)).toFixed(2)} 公尺`);
       } else {
@@ -467,6 +471,42 @@ console.log('\n待機、墊步、腳步');
       for (let i = 0; i < 60 * 12; i++) { m.step(DT); E.update(g, DT); S.pose(DT); m.look(null); if (m.loop === 1 && m.since !== null && m.since >= 0 && K.length < 91) K.push(S[w]); }
       const v = move(K);
       ok(K.length === 91 && v.min > 0.002, `${names[w]}${id === 'win' ? '得分' : '失分'}後 1.5 秒拍 10 格，每一格都跟前一格不一樣（最少動 ${cm(v.min)} 公分）`);
+    }
+  }
+  // ---- 2. 分腿墊步：對方擊球時輕跳一下，落地時膝蓋彎下 ----
+  {
+    const off = { patch: (c) => c.replace(/(const LIFE = \{[\s\S]*?\n {2}\};)/, '$1 Object.assign(LIFE, { hop: 0 });') }; // 不跳：拿來比較
+    const play = (d, sd, o) => { // 打 40 秒，每一格記下身體、腳、球拍
+      const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.1, chop: 0.05, loop: 0.3, far: 0.15 } }), S = stage(g, o), out = [];
+      for (let i = 0; i < 60 * 40 && g.phase !== 'over'; i++) {
+        if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+        bot.step(g, DT); E.update(g, DT); S.pose(DT); const f = { hit: S.hits.map((e) => e.who), phase: g.phase };
+        for (const w of ['p', 'r']) { const b = (w === 'p' ? g.pad : S.rig).body, F = S.feet(w); f[w] = { y: S[w].hip.y, blade: at(S[w].blade), up: [F.L.k < 1, F.R.k < 1], v: Math.hypot(b.vx, b.vz) }; }
+        out.push(f);
+      }
+      return out;
+    };
+    const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    for (const calm of [false, true]) for (const w of ['p', 'r']) {
+      const foe = w === 'p' ? 'r' : 'p', lift = [], sink = [], moved = []; let n = 0, good = 0, same = true;
+      for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
+        const A = play(d, sd, { calm }), B = play(d, sd, Object.assign({ calm }, off));
+        A.forEach((f, i) => { const a = f[w].blade, b = B[i][w].blade; moved.push(dist(a, b)); if (String(f[w].up) !== String(B[i][w].up)) same = false; });
+        A.forEach((f, i) => {
+          if (!f.hit.includes(foe) || i < 20 || i + 30 >= A.length || A[i + 15].phase !== 'rally' || f[w].v > 1.2) return; // 正在跑就不用跳
+          n++;
+          let j0 = -5; while (j0 <= 8 && !(A[i + j0][w].up[0] && A[i + j0][w].up[1])) j0++; // 兩隻腳都離地
+          const lands = (k) => { for (let j = j0; j <= 19; j++) if (!A[i + j][w].up[k]) return true; return false; }; // 落地後可以馬上再跨出去
+          if (j0 <= 8 && lands(0) && lands(1)) good++;
+          const dy = (j) => A[i + j][w].y - B[i + j][w].y; lift.push(Math.max(...[0, 2, 4, 6].map(dy))); sink.push(Math.min(...[12, 15, 18, 21, 24].map(dy)));
+        });
+      }
+      if (calm) ok(n > 20 && same && Math.max(...lift.map(Math.abs), ...sink.map(Math.abs)) < 1e-6, `${names[w]}「減少動態效果」時不跳`);
+      else {
+        ok(n > 20 && good > n * 0.8, `${names[w]}：對方擊球前後 0.1 秒兩腳離地，0.3 秒內都落地了（${good} / ${n} 次）`);
+        ok(med(lift) > 0.03 && med(sink) < -0.04, `${names[w]}：跳起來時骨盆高 ${cm(med(lift))} 公分，落地後膝蓋彎下、低 ${cm(-med(sink))} 公分`);
+        ok(moved.sort((a, b) => a - b)[Math.floor(moved.length * 0.99)] < 0.002, `${names[w]}：墊步只動身體，球拍不動（99% 的時間差 ${cm(moved[Math.floor(moved.length * 0.99)])} 公分以內）`);
+      }
     }
   }
   // ---- 3. 腳步：踩在地上的腳不會滑，人停下來腳也到位；近的小碎步，遠的交叉步；起步先傾、停下來煞住 ----

@@ -36,7 +36,7 @@ FONTS = ['/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', '/usr/share/fonts/opent
          '/System/Library/Fonts/STHeiti Medium.ttc', 'C:/Windows/Fonts/msjhbd.ttc', 'C:/Windows/Fonts/msjh.ttc']
 VIEWS = {'side': '側面', 'front': '正面', 'back': '背後', 'game': '比賽的鏡頭'}
 # 預設拍重點前後多少毫秒（照動作的種類），和那一格叫什麼
-SPAN = {'hit': (-495, 495, '擊球'), 'serve': (-726, 495, '擊球'), 'point': (0, 1485, '得分'), 'step': (-66, 924, '起跑'), 'idle': (0, 990, '開始'), 'rally': (-495, 495, '擊球')}
+SPAN = {'hit': (-495, 495, '擊球'), 'serve': (-726, 495, '擊球'), 'point': (0, 1485, '得分'), 'hop': (-198, 594, '對方擊球'), 'step': (-66, 924, '起跑'), 'idle': (0, 990, '開始'), 'rally': (-495, 495, '擊球')}
 
 # 在網頁的程式之前跑：固定的亂數；requestAnimationFrame 改成每 16.5 毫秒一次（Playwright 假時鐘的是 16 的倍數，33 毫秒會一下兩步、一下三步）
 SETUP = """(([skin, flat]) => {

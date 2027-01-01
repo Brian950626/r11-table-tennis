@@ -483,7 +483,7 @@ button { font: inherit; color: inherit; }
   let demo = false, demoFar = false;
   // 動作檢視（開發工具，說明在 tools/motion.js 最上面）：?motion=fh&who=p&skin=sakura 重複播放一個動作。
   // 網址有 motion 才下載那個檔案；其他設定跟觀戰模式一樣（不記成績、不震動）。版本號用 node cache.test.js --fix 更新
-  const MOTION = '3ad121ed';
+  const MOTION = '9ece3c7d';
   let motion = null, motionAsk = false;
   try { const q = new URLSearchParams(location.search); demo = (q.has('demo') || q.has('motion')) && !!window.R11Bot; demoFar = q.get('demo') === 'far'; motionAsk = demo && q.has('motion'); } catch (e) { /* ignore */ }
   if (demo) { modeKey = 'cpu'; roomParam = ''; vibeOn = false; } // nobody is holding the phone: no vibration
@@ -1024,8 +1024,18 @@ button { font: inherit; color: inherit; }
   const LIFE = {
     sway: 0.036, fore: 0.014, bob: 0.018, breath: 0.008, // 重心左右、前後、膝蓋上下、呼吸時肩膀的起伏：離中間最多幾公尺
     beat: { p: 0.66, r: 0.79 }, // 每秒左右晃幾次（膝蓋上下是兩倍）：兩個人不一樣快，才不會一起動
+    hop: 1, // 分腿墊步跳多高（1 = 照 HOP 量到的）
     roll: 0.012, pitch: 0.008, // 起步、煞車時上身往旁邊、往前後傾多少（弧度，乘上身體的加速度）：側面影片量不到左右，估的
   };
+  // 分腿墊步：對方擊球（0 秒）前後骨盆比平常高多少公尺（真人 19 次的平均）：擊球那一刻跳起來，0.2 秒後落地，膝蓋彎到最低再蹬出去
+  const HOP = [[-0.12, 0], [-0.08, 0.009], [0, 0.036], [0.06, 0.049], [0.17, 0.013], [0.25, -0.048], [0.33, -0.065], [0.42, -0.036], [0.5, -0.021], [0.62, 0]];
+  const HOPFEET = [-0.02, 0.03, 0.18]; // 第一隻、第二隻腳什麼時候離地，在空中幾秒（真人：-0.02 秒離地，0.16、0.21 秒落地）
+  function curve(P, t) { // 通過每一點的平滑曲線，頭尾是平的
+    const n = P.length - 1; if (t <= P[0][0] || t >= P[n][0]) return 0;
+    let i = 1; while (P[i][0] < t) i++;
+    const m = (j) => (j > 0 && j < n ? (P[j + 1][1] - P[j - 1][1]) / (P[j + 1][0] - P[j - 1][0]) : 0), [a, y0] = P[i - 1], [b, y1] = P[i], h = b - a, u = (t - a) / h, w = 1 - u;
+    return y0 * w * w * (1 + 2 * u) + y1 * u * u * (3 - 2 * u) + h * u * w * (m(i - 1) * w - m(i) * u);
+  }
   // ---------------- 腳步 ----------------
   // 踩在地上的腳完全不動（世界座標），要換位置才抬起來跨一步。先照引擎的走法（updateBody）算出身體接下來會到哪裡，腳直接踩到那裡：
   // 人還沒動腳就先出去，人停下來時腳也剛好到位，不用多踩一步再收回來。
@@ -1067,9 +1077,9 @@ button { font: inherit; color: inherit; }
     const a = spot(path, s, k, t + 0.07), b = spot(path, s, k, 0.45), w = clamp(1.4 - gapOf(a, b) / 0.25, 0, 1);
     return { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, yaw: a.yaw + (b.yaw - a.yaw) * w };
   }
-  // 兩隻腳往前走一格。firm：正在擊球，腳盡量不動
-  function walk(p, path, dt, firm) {
-    const s = p.body.s, put = (k) => { const h = spot(path, s, k, 0); return Object.assign(h, { fx: h.x, fz: h.z, fy: h.yaw, k: 1, dur: 0.1, lift: 0, pass: 0, rest: 9, a: 0 }); };
+  // 兩隻腳往前走一格。firm：正在擊球，腳盡量不動；hops：墊步，還踩著的腳有幾隻要在這一格離地；air：墊步時在空中幾秒
+  function walk(p, path, dt, firm, hops, air) {
+    const s = p.body.s, put = (k) => { const h = spot(path, s, k, 0); return Object.assign(h, { fx: h.x, fz: h.z, fy: h.yaw, k: 1, dur: 0.1, lift: 0, pass: 0, wide: 0, rest: 9, a: 0 }); };
     let F = feetOf.get(p);
     if (!F || gapOf(F.L, spot(path, s, 'L', 0)) > 1.3) feetOf.set(p, F = { L: put('L'), R: put('R') }); // 剛上場，或人一下子換了位置
     const A = path[0], Z = path[path.length - 1], dx = s * (Z[0] - A[0]), dz = s * (Z[1] - A[1]), wide = Math.abs(dx) > Math.abs(dz);
@@ -1078,6 +1088,7 @@ button { font: inherit; color: inherit; }
     // 從 (fx, fz) 跨到 t 秒後該踩的地方：一步不會太大。最後的位置在前腳的另一邊時是交叉步：直接跨到那裡，從前腳的前面繞過去
     const aim = (f, k, t, e) => {
       const end = spot(path, s, k, 0.45), past = wide && k === trail && (k === 'L' ? 1 : -1) * s * (end.x - F[lead].x) > -0.1, h = past ? end : aimFoot(path, s, k, t);
+      h.x += (k === 'L' ? -s : s) * f.wide; // 墊步落地時兩腳站開一點
       const d = Math.hypot(h.x - f.fx, h.z - f.fz), c = Math.min(1, (cross && k === lead ? SIDE : 1.3) / (d || 1));
       f.x += (f.fx + (h.x - f.fx) * c - f.x) * e; f.z += (f.fz + (h.z - f.fz) * c - f.z) * e; f.yaw += (h.yaw - f.yaw) * e;
       f.pass += ((past ? 0.14 : 0) - f.pass) * e;
@@ -1097,18 +1108,30 @@ button { font: inherit; color: inherit; }
       // 另一隻腳離地多久以後才換這隻：小碎步等它快落地，跑得快時兩隻腳幾乎一起離地，交叉步等跨過去的那隻快踩穩
       const wait = o.pass > 0.07 ? 0.7 * o.dur : 0.08 - 0.05 * clamp((gap - 0.3) / 0.4, 0, 1), busy = o.k < 1 && o.k * o.dur < wait;
       const reach = Math.hypot(f.x - A[0] - s * (k === 'L' ? -0.1 : 0.1), f.z - A[1]); // 離髖關節多遠：快搆不到了就一定要跨
-      if (f.rest < 0.05 || ((gap < 0.1 + firm || busy) && reach < 0.52)) continue;
-      Object.assign(f, { fx: f.x, fz: f.z, fy: f.yaw, k: 0, pass: 0 }); aim(f, k, t, 1);
+      const hop = hops > 0 && (hops > 1 || o.k < 1 || gap >= gapOf(o, aimFoot(path, s, k === 'L' ? 'R' : 'L', t))); // 墊步：離該站的地方比較遠的那隻先離地
+      if (!hop && reach < 0.6 && (f.rest < 0.05 || ((gap < 0.1 + firm || busy) && reach < 0.52))) continue;
+      Object.assign(f, { fx: f.x, fz: f.z, fy: f.yaw, k: 0, pass: 0, wide: hop ? 0.04 : 0 }); aim(f, k, t, 1);
       f.lift = 0.02 + 0.04 * clamp((gap - 0.1) / 0.5, 0, 1);
+      if (hop) { hops--; f.lift = Math.max(f.lift, 0.04); f.dur = Math.max(f.dur, air); }
     }
     return F;
   }
   // 姿勢的狀態：正反手（0 = 正手、1 = 反手）、擊球後過了幾秒、引拍到哪裡，都慢慢追上目標，不會每一幀抖動
   const poseOf = new WeakMap();
+  // 這個人還有幾秒打到球（真實時間；9 = 球不會來）。pv：拍子自己往前走多快
+  function timeTo(q, who, s, pv) {
+    const b = game.ball, ts = game.diff.ts || 1;
+    if (game.phase === 'toss' && game.server === who) return (b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * E.G * (b.y - (game.serveData ? game.serveData.y0 : 0.2))))) / E.G / ts;
+    if ((game.phase !== 'rally' && game.phase !== 'serve') || game.hitter === who || s * b.vz <= 0.5) return 9;
+    if (!game.recvBounced && !(s > 0 || isPvp() ? game.hint : game.robot.plan)) return 9; // 不會落在自己這邊的球不揮
+    // 引擎在球離拍子 HIT_DZ 公尺時判擊中；拍子自己也在動（往前迎球會更快碰到），所以用兩邊接近的速度算
+    const vb = s * b.vz * ts;
+    return (s * q.z - s * b.z - E.HIT_DZ) / Math.max(vb * 0.4, vb - pv);
+  }
   function playerPose(p, now) {
     const b = p.body, s = b.s, me = s > 0 ? 'p' : 'r', sq = !!p.square;
     let st = poseOf.get(p);
-    if (!st) { st = { t: now, hb: b.hand === 'bh' ? 1 : 0, sw: 0, th: 9, tau: 9, wb: 0, type: 'drive', ox: 0, oz: 0, low: 0, rx: 0, ry: 0, rz: 0, chop: 0, hold: 0, pv: 0, bR: null, bL: null, clk: 0, idle: 0, px: p.x, pz: p.z, mx: 0, mz: 0, ax: 0, az: 0, low2: 0 }; poseOf.set(p, st); }
+    if (!st) { st = { t: now, hb: b.hand === 'bh' ? 1 : 0, sw: 0, th: 9, tau: 9, wb: 0, type: 'drive', ox: 0, oz: 0, low: 0, rx: 0, ry: 0, rz: 0, chop: 0, hold: 0, pv: 0, bR: null, bL: null, clk: 0, idle: 0, px: p.x, pz: p.z, mx: 0, mz: 0, ax: 0, az: 0, low2: 0, hop: 9, foe: 9, feet: 0, pace: 1, amp: 0, his: false }; poseOf.set(p, st); }
     const dt = clamp((now - st.t) / 1000, 0, 0.1); st.t = now; st.clk += dt;
     const ease = (k) => 1 - Math.exp(-dt * k), amp = reduced ? 0.4 : isLocalPvp() ? 0.5 : 1; // 動作的幅度（關節角度和拍子的位移都會乘）：兩人俯視時拍子離手指太遠會不好接，縮小
     st.hb += ((b.hand === 'bh' ? 1 : 0) - st.hb) * ease(reduced ? 30 : 12);
@@ -1124,14 +1147,7 @@ button { font: inherit; color: inherit; }
 
     // ---- 時間：球還有幾秒到拍子（tau）、上次擊球過了幾秒（st.th），都是真實時間 ----
     st.pv += (s * (p.vz || 0) - st.pv) * ease(25);
-    let tau = 9;
-    if (tossing) tau = (gb.vy + Math.sqrt(Math.max(0, gb.vy * gb.vy + 2 * E.G * (gb.y - py)))) / E.G / ts;
-    else if ((game.phase === 'rally' || game.phase === 'serve') && game.hitter !== me && s * gb.vz > 0.5 &&
-      (game.recvBounced || (s > 0 || isPvp() ? game.hint : game.robot.plan))) { // 不會落在自己這邊的球不揮
-      // 引擎在球離拍子 HIT_DZ 公尺時判擊中；拍子自己也在動（往前迎球會更快碰到），所以用兩邊接近的速度算
-      const vb = s * gb.vz * ts;
-      tau = (s * p.z - s * gb.z - E.HIT_DZ) / Math.max(vb * 0.4, vb - st.pv);
-    }
+    let tau = timeTo(p, me, s, st.pv);
     if (p.swing > st.sw + 0.25) { st.th = (1 - p.swing) * 0.2; st.type = lastStroke[me]; st.wb = 0; tau = 9; }
     else if (st.tau >= 0 && st.tau < 0.05 && tau < 0) { st.th = 0; st.type = 'drive'; st.wb = 0; } // 揮空：拍子一樣揮過去
     else st.th += dt;
@@ -1175,15 +1191,28 @@ button { font: inherit; color: inherit; }
     T.z -= Math.max(0, T.z + 0.26) * hb * (1 - cl) * m; // 反手引拍在肚子前面，不會繞到身體後面
     // 伸在球桌上方時不能沉進桌子裡（球漏過去往下掉、往下收拍）：桌面上方最低 7 公分，出了桌邊才慢慢可以更低
     const over = toW(T); T.y = Math.max(T.y, 0.07 - 1.3 * Math.max(0, 0.04 - Math.min(HX - Math.abs(over.x), HZ - Math.abs(over.z))));
+    // ---- 分腿墊步：對方擊球時輕跳，落地膝蓋彎下，再往球的方向蹬出去。st.hop 是離對方擊球幾秒（9 = 沒在跳）----
+    const speed = Math.hypot(b.vx, b.vz), foe = s < 0 ? game.pad : isPvp() ? game.pad2 : game.robot, his = game.hitter !== me && (game.phase === 'rally' || game.phase === 'serve');
+    const soon = his ? 9 : timeTo(foe, s > 0 ? 'r' : 'p', -s, 0);
+    let hops = 0;
+    if (!reduced && LIFE.hop) {
+      const go = (t) => { st.hop = t; st.foe = t; st.feet = 2; st.pace = 1; st.amp = 1 - smooth((speed - 1.2) / 1.4); }; // 正在跑就不跳
+      if (his && !st.his) { if (st.hop > 0.1) go(0); st.foe = 0; st.pace = clamp(tau / 0.55, 0.7, 1); } // 球來得快，落地也要快一點
+      else if (!his && soon < 0.12 && st.hop > 0.62) go(-soon);
+      else st.foe = his ? st.foe + dt / st.pace : Math.min(0, Math.max(st.foe, -soon));
+      st.hop = Math.min(9, st.hop + dt / st.pace * clamp(1 + 12 * (st.foe - st.hop), 0.3, 2.5)); // 預測差一點點時慢慢對上，不會跳一格
+      while (st.feet && st.hop >= HOPFEET[2 - st.feet] && st.hop < 0.15) { st.feet--; if (st.amp > 0.3) hops++; }
+    }
+    st.his = his;
     // ---- 待機：沒在揮拍、也沒在跑的時候，重心左右移、膝蓋微彈、呼吸 ----
-    const still = !live && st.wb < 0.05 && st.th > SWING.end && Math.hypot(b.vx, b.vz) < 0.4;
+    const still = !live && st.wb < 0.05 && st.th > SWING.end && speed < 0.4 && st.hop > 0.6;
     st.idle += ((still ? 1 : 0) - st.idle) * ease(still ? 2.5 : 10);
     const beat = 2 * Math.PI * LIFE.beat[me] * st.clk + (s > 0 ? 0 : 1.9), idle = reduced ? 0 : st.idle * (0.85 + 0.15 * Math.sin(st.clk * 0.9)); // 每一下的幅度不太一樣，才不像機器
     const sway = v3(LIFE.sway * Math.sin(beat) * idle, LIFE.bob * Math.sin(2 * beat + 0.5) * idle, LIFE.fore * Math.sin(beat * 0.5) * idle);
     const keep = sq ? 0 : 0.4; // 頭和肩膀比骨盆穩一點（2D 的 R-11 是立繪，上下身要一起動）
-    hip.x += sway.x; hip.y += sway.y; hip.z += sway.z;
+    hip.x += sway.x; hip.y += sway.y + (st.hop < 0.62 && !reduced ? LIFE.hop * st.amp * curve(HOP, st.hop) : 0); hip.z += sway.z;
     // ---- 腳步 ----
-    const path = ahead(p, st, sq), F = walk(p, path, dt, tau < 0.18 || st.th < 0.1 ? 0.12 : 0), pyaw = sq ? 0 : q.pel * rad, rightH = v3(Math.cos(pyaw), 0, Math.sin(pyaw));
+    const path = ahead(p, st, sq), F = walk(p, path, dt, tau < 0.18 || st.th < 0.1 ? 0.12 : 0, hops, HOPFEET[2] * st.pace), pyaw = sq ? 0 : q.pel * rad, rightH = v3(Math.cos(pyaw), 0, Math.sin(pyaw));
     // 起步時身體先往要去的方向傾，停下來時往反方向煞住：看身體接下來加速多少
     const push = (n) => s * (path[2][n] - path[0][n]) / (2 * AHEAD);
     st.ax += (clamp(push(3), -30, 30) - st.ax) * ease(12); st.az += (clamp(push(4), -30, 30) - st.az) * ease(12);
