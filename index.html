@@ -441,12 +441,12 @@ button { font: inherit; color: inherit; }
   </div>
 </div>
 
-<script src="engine.js?v=e5bfef37"></script>
+<script src="engine.js?v=e635e17a"></script>
 <script src="bot.js?v=6a405978"></script>
 <script src="skins.js?v=0d7b1e89"></script>
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
-<script src="view3d.js?v=00915854"></script>
+<script src="view3d.js?v=27699ec0"></script>
 <script>
 (function () {
   'use strict';
@@ -481,7 +481,11 @@ button { font: inherit; color: inherit; }
   // watch mode (?demo): a test bot (bot.js) plays the near side against R-11, for comparing how rallies look
   // ?demo=far: the bot steps back from the table much more often, to watch looping rallies
   let demo = false, demoFar = false;
-  try { const q = new URLSearchParams(location.search); demo = q.has('demo') && !!window.R11Bot; demoFar = q.get('demo') === 'far'; } catch (e) { /* ignore */ }
+  // 動作檢視（開發工具，說明在 tools/motion.js 最上面）：?motion=fh&who=p&skin=sakura 重複播放一個動作。
+  // 網址有 motion 才下載那個檔案；其他設定跟觀戰模式一樣（不記成績、不震動）。版本號用 node cache.test.js --fix 更新
+  const MOTION = '27d763d7';
+  let motion = null, motionAsk = false;
+  try { const q = new URLSearchParams(location.search); demo = (q.has('demo') || q.has('motion')) && !!window.R11Bot; demoFar = q.get('demo') === 'far'; motionAsk = demo && q.has('motion'); } catch (e) { /* ignore */ }
   if (demo) { modeKey = 'cpu'; roomParam = ''; vibeOn = false; } // nobody is holding the phone: no vibration
   let demoBot = demo ? window.R11Bot.create({ mix: { smash: 0.12, chop: 0.06, loop: 0.35, far: demoFar ? 0.7 : 0.25 } }) : null;
   // the engine mode behind the menu: online play only becomes a two-player game once both devices are connected
@@ -1138,13 +1142,13 @@ button { font: inherit; color: inherit; }
     const kneePole = (sideK) => v3(s * 0.45 * sideK, 0.1, -s); // 膝蓋往前、稍微往外開
     const legL = ik(hipLw, ankL, 0.44, 0.43, kneePole(-1)), legR = ik(hipRw, ankR, 0.44, 0.43, kneePole(1));
     const dir = (a) => v3(s * Math.sin(a), 0, -s * Math.cos(a)), W = (a) => v3(s * a.x, a.y, s * a.z);
-    return {
+    return (st.K = {
       s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
       elR: toW(armR.J), handR: toW(handR), elL: toW(armL.J), handL: toW(armL.T), blade: toW(blade),
       kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T,
       hb, hold: st.hold, poleR: W(st.bR), poleL: W(st.bL), // 3D 畫面用：正反手轉到哪裡、拿著球的程度、手肘往哪邊凸
       dirs: { toeL: dir(sq ? 0 : L(0.05, -0.25)), toeR: dir(sq ? 0 : L(0.6, 0.3)), face: W(vnorm(vadd(v3(now3.face.x * m, now3.face.y * m, now3.face.z * m), v3(0, -0.15, -1), 1 - m))) }, // 方向（不是位置）：腳尖、拍面（沒在揮的時候拍面朝前，看得清楚是正手還是反手）
-    };
+    });
   }
   // 粗線段（四肢）：寬度是公尺，照遠近換成像素
   // col 是三階材質時做出圓柱的立體感：朝上的那一側有邊光，另一側暗下去
@@ -1675,13 +1679,23 @@ button { font: inherit; color: inherit; }
       strip(trail, (q, i) => 0.04 * big * ((i + 1) / n), sp ? rgb3(sp.col) : [1, 0.98, 0.92], (i) => (sp ? 0.12 + 0.5 * (i / n) : 0.05 + 0.3 * (i / n)));
     }
   }
+  function swap3d() { // 換造型：新的模型下載好之前先用舊的
+    const id = skin3d();
+    if (id === d3.skin || d3.next === id) return;
+    d3.next = id;
+    loadModel(id).then((m) => { if (d3.view) d3.view.add(m); if (d3.next === id) { d3.skin = id; d3.next = ''; } }, () => { d3.next = ''; fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
+  }
+  function opp3d(now, dt) {
+    const r = game.robot, live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
+    const face = { t: now, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120, look: clamp((game.ball.x - oppRig.x) * -5, -3.5, 3.5), reduced };
+    return person3d(oppRig, d3.skin, now, dt, { yaw: 35, tilt: 14, line: 1.25, face });
+  }
+  const me3d = (now, dt) => person3d(game.pad, 'player', now, dt, { yaw: 50, tilt: 14, line: 1.25, ghost: 0.7, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
+  function ball3d(dt) { const b = game.ball, spn = ballSpin(b); return { at: [b.x, b.y, b.z], spin: spinMatrix(spn, b, dt), col: spn && spn.col, col2: spn && spn.mix }; }
   // 畫一格 3D。回傳 false：顯示卡罷工了，這一格改畫 2D
   function render3d(now, dt, jx, jy) {
-    const V = d3.view, top = isLocalPvp(), b = game.ball, spn = ballSpin(b), id = skin3d(), people = [];
-    if (id !== d3.skin && d3.next !== id) { // 換造型：新的模型下載好之前先用舊的
-      d3.next = id;
-      loadModel(id).then((m) => { if (d3.view) d3.view.add(m); if (d3.next === id) { d3.skin = id; d3.next = ''; } }, () => { d3.next = ''; fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
-    }
+    const V = d3.view, top = isLocalPvp(), b = game.ball, people = [];
+    swap3d();
     if (top) {
       const flat = [0.15, 0.35]; // 俯視：高度往拍子高度壓扁，跟 drawPlayer 一樣
       for (const [p, key] of [[game.pad, 'player'], [game.pad2, 'player2']]) {
@@ -1692,18 +1706,15 @@ button { font: inherit; color: inherit; }
       }
     } else {
       updateOpponent(dt);
-      const r = game.robot, live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
-      const face = { t: now, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120, look: clamp((b.x - oppRig.x) * -5, -3.5, 3.5), reduced };
-      people.push(person3d(oppRig, d3.skin, now, dt, { yaw: 35, tilt: 14, line: 1.25, face }));
-      people.push(person3d(game.pad, 'player', now, dt, { yaw: 50, tilt: 14, line: 1.25, ghost: 0.7, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } }));
+      people.push(opp3d(now, dt), me3d(now, dt));
     }
     const B = proj(b.x, b.y, b.z), rad = ballRad(B), onTable = Math.abs(b.x) <= HX && Math.abs(b.z) <= HZ && b.y >= -0.005;
     const sy = onTable ? 0 : FLOOR, h = Math.max(0, b.y - sy);
     const drawn = V.draw({
       cam: { x: cam.x, y: cam.y, z: cam.z, sp, cp, f, cx0: cx0 + jx, cy0: cy0 + jy, W, H, rot: !!cam.rot }, top, people, me: top ? undefined : 1,
-      ball: { at: [b.x, b.y, b.z], px: rad, spin: spinMatrix(spn, b, dt), col: spn && spn.col, col2: spn && spn.mix,
+      ball: Object.assign(ball3d(dt), { px: rad,
         over: b.z >= 0 && (b.y > -0.03 || b.z > HZ), // 過網後永遠蓋在玩家上面，不會被頭擋住；在桌子底下才照遠近被桌子擋住
-        shade: top && !onTable ? null : { x: b.x + (top ? h * 0.3 : 0), z: b.z, r: 0.03 * (1 + h * 0.9), a: 0.62 * Math.max(0.18, 1 - h / 1.4), table: onTable } },
+        shade: top && !onTable ? null : { x: b.x + (top ? h * 0.3 : 0), z: b.z, r: 0.03 * (1 + h * 0.9), a: 0.62 * Math.max(0.18, 1 - h / 1.4), table: onTable } }),
       lines: lines3d, sway: netFlash > 0 && !reduced ? Math.sin(now / 18) * 0.012 * netFlash : 0,
     });
     if (!drawn) { lost3d(); return false; }
@@ -1720,13 +1731,14 @@ button { font: inherit; color: inherit; }
   }
 
   function render(now, dt) {
-    if (d3.live) watch3d(now); // 太慢時在這裡就換回 2D，這一格接著畫 2D，才不會閃一下空白
+    if (d3.live && !motion) watch3d(now); // 太慢時在這裡就換回 2D，這一格接著畫 2D，才不會閃一下空白
     if (builtTop !== isLocalPvp()) resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     let jx = 0, jy = 0;
     if (shake > 0 && !reduced) { jx = (Math.random() - 0.5) * 6 * shake; jy = (Math.random() - 0.5) * 6 * shake; shake = Math.max(0, shake - dt * 4); }
     netFlash = Math.max(0, netFlash - dt * 2.5);
     oppRig.square = !d3.live; // 2D 的 R-11 是立繪，上身要正對鏡頭；3D 的可以真的轉身
+    if (motion && motion.draw(now, dt)) return; // 動作檢視轉到背後、側面、正面時自己畫
     if (d3.live && render3d(now, dt, jx, jy)) return;
     ctx.translate(jx, jy);
     const cgi = !isLocalPvp();
@@ -2361,7 +2373,7 @@ button { font: inherit; color: inherit; }
   }
   // fromNet: the other device paused (online), so don't tell it again
   function pause(fromNet) {
-    if (!running || paused || game.phase === 'over') return;
+    if (!running || paused || motion || game.phase === 'over') return;
     paused = true; keys.clear(); releaseTouches();
     if (net.role && fromNet !== true) { netSend({ t: 'pause' }); net.psHold = performance.now() + 1200; }
     $('pauseScore').textContent = isPvp()
@@ -2382,7 +2394,7 @@ button { font: inherit; color: inherit; }
     gameEl.classList.remove('demo');
     vibeOn = !reduced;
     try { const v = localStorage.getItem('r11-vibe'); if (v === '1' || v === '0') vibeOn = v === '1'; } catch (e) { /* storage unavailable */ }
-    try { const u = new URL(location.href); u.searchParams.delete('demo'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) { /* ignore */ }
+    try { const u = new URL(location.href); u.searchParams.delete('demo'); u.searchParams.delete('motion'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) { /* ignore */ }
   }
   function toMenu() {
     exitDemo();
@@ -2672,6 +2684,7 @@ button { font: inherit; color: inherit; }
   // ---------------- loop ----------------
   let last = performance.now();
   function frame(now) {
+    if (motion) now = motion.now(now); // 慢動作
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
     if (running && !paused) {
       applyKeys(dt);
@@ -2900,6 +2913,21 @@ button { font: inherit; color: inherit; }
   });
 
   // ---------------- boot ----------------
+  function openMotion() {
+    const el = document.createElement('script');
+    el.src = `tools/motion.js?v=${MOTION}`; el.onerror = exitDemo; // 下載失敗就照平常打開
+    el.onload = () => {
+      if (!window.R11Motion) { exitDemo(); return; }
+      motion = demoBot = window.R11Motion.open({
+        SK, V3, d3, gameEl, ctx, lastStroke, proj, updateOpponent, opp3d, me3d, ball3d, swap: swap3d, play: beginPlay,
+        game: () => game, opp: () => oppRig, pose: (p) => (poseOf.get(p) || {}).K, size: () => ({ W, H }),
+        skin: (id) => { if (SK.byId[id]) skinId = id; return skinId; }, // 只有這一次，不會存成使用者的造型
+        wipe: () => { trail.length = 0; flights.length = 0; },
+        fresh: () => { const B = d3.bodies && d3.bodies.get(oppRig); if (B) B.id = ''; poseOf.delete(oppRig); feetOf.delete(oppRig); oppRig.body = null; spin3 = 0; fx.length = 0; shake = 0; },
+      });
+    };
+    document.head.append(el);
+  }
   function boot(data) {
     data = data || {};
     if (data.diffKey && E.DIFFS[data.diffKey]) diffKey = data.diffKey;
@@ -2920,7 +2948,8 @@ button { font: inherit; color: inherit; }
       running = true; pointsPlayed = 5; $('menu').hidden = true; resetHud(); pause();
     } else resetHud();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!d3.live) buildArena(); resetHud(); });
-    if (demo) {
+    if (motionAsk) openMotion();
+    else if (demo) {
       // 觀戰中隨時可以點這個按鈕，回選單自己打
       const tag = document.createElement('button');
       tag.type = 'button'; tag.className = 'demo-tag';

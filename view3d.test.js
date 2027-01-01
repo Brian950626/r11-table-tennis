@@ -5,6 +5,7 @@
 //      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿、兩人共用一台時球拍不會跑出畫面（followCamera），2D 的球拍有一圈看得清楚的邊
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
 //   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
+//   6. 動作檢視（tools/motion.js）：每個動作真的用引擎打出那一種球、每一輪都一樣；還沒有動作的才標「尚未製作」
 // 執行：node view3d.test.js
 const fs = require('fs');
 const path = require('path');
@@ -356,5 +357,59 @@ const py = (read('models/people.py').match(/BONES = \[([\s\S]*?)\]/) || [])[1] |
 ok([...py.matchAll(/'(\w+)'/g)].map((x) => x[1]).join() === V.BONES.join(), '骨頭的順序跟 models/people.py 一樣');
 let none; try { none = V.create({ getContext: () => null }, null); } catch (e) { none = e.message; }
 ok(none === null, `沒有 WebGL2 時 create() 回傳 null，遊戲改用 2D${none ? '（' + none + '）' : ''}`);
+
+// ---------------- 6. 動作檢視（開發工具：index.html?motion=動作） ----------------
+console.log('\n動作檢視');
+(() => {
+  const E = require('./engine.js'), DT = 0.0165; let MO;
+  try { MO = require('./tools/motion.js'); } catch (e) { ok(false, '讀得到 tools/motion.js（' + e.message.split('\n')[0] + '）'); return; }
+  const IDS = ['idle', 'step', 'fh', 'bh', 'smash', 'chop', 'block', 'serve', 'win', 'lose'], name = { p: '玩家', r: 'R-11' };
+  const act = (id) => MO.ACTIONS.find((a) => a.id === id) || {};
+  ok(IDS.every((id) => act(id).name), `任務書列的 ${IDS.length} 個動作都有`);
+  // 照網頁的順序跑：工具出手 → 引擎 → 姿勢。姿勢用 index.html 的 playerPose()
+  const src = (html.match(/ {2}const v3 = [\s\S]*? {2}function playerPose\(p, now\) \{[\s\S]*?\n {2}\}\n/) || [])[0];
+  const play = (id, who, secs) => {
+    const m = MO.create(id, who), g = m.game, rig = { x: 0, y: 0.2, z: g.robot.z, swing: 0, body: null }, out = { m, seen: [], starts: [], poses: [], x: [] };
+    const { playerPose, lastStroke } = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', src + '\nreturn { playerPose, lastStroke };')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), E.FLOOR, E.HX, E.HZ);
+    for (let i = 1; i * DT < secs; i++) {
+      const loop = m.loop; m.step(DT); E.update(g, DT); rig.x = g.robot.x; rig.y = g.robot.y; rig.z = g.robot.z; rig.swing = g.robot.swing; E.updateBody(rig, DT);
+      const me = who === 'p' ? g.pad : rig; if (m.loop !== loop) out.starts.push([me.x, me.z, me.body.x, me.body.z]);
+      for (const e of g.events) {
+        if (e.kind === 'hit') lastStroke[e.who] = e.type;
+        if (e.kind === 'hit' || e.kind === 'point') out.seen.push({ kind: e.kind, who: e.who || e.winner, type: e.type || e.reason, hand: e.who === 'r' ? rig.body.hand : g.pad.body.hand, loop: m.loop, t: Math.round(m.t * 1e4) });
+      }
+      g.events.length = 0; m.look(lastStroke);
+      const K = playerPose(me, i * DT * 1000); out.x.push(me.body.x); out.poses.push({ loop: m.loop, t: m.t, since: m.since, K: ['hip', 'head', 'shL', 'shR', 'elL', 'elR', 'handL', 'handR', 'kneeL', 'kneeR', 'ankL', 'ankR'].map((k) => [K[k].x, K[k].y, K[k].z]) });
+    }
+    return out;
+  };
+  const still = (P) => { let far = 0; for (const k of P[0].K.keys()) for (const q of P) far = Math.max(far, dist(q.K[k], P[0].K[k])); return far; }; // 每個關節最多動了幾公尺
+  const WANT = { fh: ['loop', 'fh'], bh: ['loop', 'bh'], smash: ['smash', 'fh'], chop: ['chop', 'fh'], block: ['block', 'fh'], serve: ['serve', 'fh'] };
+  for (const who of ['p', 'r']) {
+    for (const id of IDS) {
+      if (!act(id).name) continue;
+      const R = play(id, who, 16), last = R.m.loop, full = R.seen.filter((e) => e.loop >= 1 && e.loop < last), per = (n) => full.filter((e) => e.loop === n), loops = [...Array(Math.max(0, last - 1)).keys()].map((i) => i + 1);
+      const jump = Math.max(0, ...R.starts.slice(1).map((a) => Math.hypot(...a.map((v, k) => v - R.starts[0][k])))); // 每一輪開始時，球拍和身體差多少（公尺）
+      const same = loops.length >= 2 && loops.every((n) => JSON.stringify(per(n).map((e) => [e.t, e.type, e.hand])) === JSON.stringify(per(loops[0]).map((e) => [e.t, e.type, e.hand]))) && jump < 0.005;
+      if (WANT[id]) {
+        const good = loops.every((n) => { const h = per(n); return h.length === 1 && h[0].kind === 'hit' && h[0].who === who && (R.m.type || h[0].type) === WANT[id][0] && h[0].hand === WANT[id][1]; });
+        ok(good && same, `${name[who]}的${act(id).name}：每一輪都打出一顆${WANT[id][1] === 'fh' ? '正手' : '反手'}的 ${WANT[id][0]}，時間都一樣${good && same ? `（${last} 輪）` : '：' + JSON.stringify(full.slice(0, 4)) + ` 每輪起點差 ${(jump * 100).toFixed(1)} 公分`}`);
+      } else if (id === 'win' || id === 'lose') {
+        const win = id === 'win' ? who : who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === win && h[1].kind === 'point' && h[1].who === win && h[1].type === 'miss'; });
+        const after = R.poses.filter((q) => q.loop === 2 && q.since >= 0.75 && q.since <= 1.5), far = after.length ? still(after) : 9;
+        ok(good && same && after.length > 40, `${name[who]}的${act(id).name}：真的打到得分，之後至少再看 1.5 秒${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
+        ok(!!act(id).todo === far < 0.03, `${name[who]}的${act(id).name}：得分 0.75 秒後全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
+      } else if (id === 'step') {
+        ok(!full.length && loops.length >= 2 && jump < 0.005 && Math.max(...R.x) - Math.min(...R.x) > 0.55 && !act(id).todo, `${name[who]}的${act(id).name}：沒有球，身體左右跑 ${(Math.max(...R.x) - Math.min(...R.x)).toFixed(2)} 公尺`);
+      } else {
+        const far = still(R.poses.filter((q) => q.loop === 1));
+        ok(!full.length && !!act(id).todo === far < 0.01, `${name[who]}的${act(id).name}：全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
+      }
+    }
+  }
+  const two = ['p', 'p'].map((w) => play('rally', w, 25).seen.map((e) => [e.kind, e.who, e.type, e.t].join()));
+  ok(two[0].filter((k) => /^hit,p/.test(k)).length > 5 && two[0].filter((k) => /^hit,r/.test(k)).length > 5 && two[0].some((k) => /^point/.test(k)) && two[0].join('|') === two[1].join('|'), `對打：兩邊都有來有往，重跑一次完全一樣（${two[0].length} 件事）`);
+  E.setRng(Math.random);
+})();
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);

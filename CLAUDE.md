@@ -10,6 +10,8 @@
 - 單獨跑：`node rules.test.js`、`node spin.test.js`、`node selfplay.test.js`、`node skins.test.js`、`node records.test.js`、`node online.test.js`、`node view3d.test.js`、`node cache.test.js`
 - 看畫面：用瀏覽器打開 `index.html`，不需要伺服器
 - 看電腦對打：打開 `index.html?demo`（觀戰模式，測試機器人對 R-11，不記成績）；`index.html?demo=far` 會常常退台對拉
+- 看動作：打開 `index.html?motion=fh&who=r&skin=sakura`（動作檢視：重複播放一個動作，可以切換背後、側面、正面和慢動作；動作的名字寫在 `tools/motion.js` 的 `ACTIONS`）
+- 拍連續動作圖：`python tools/filmstrip.py fh`，改之前和改之後對照加 `--vs main`，重拍現況圖用 `--current`；要先裝的東西和其他用法寫在檔案最上面，圖存在 `refs/`（不上傳）
 - 重做 3D 模型（只有改了 `models/*.py` 才需要）：`python models/build.py [造型]`，再跑 `node cache.test.js --fix`；要先裝的東西寫在 `models/build.py` 最上面
 - 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
 
@@ -27,7 +29,10 @@
 | `view3d.js` | 3D 畫面：用 WebGL2 把 `models/` 的模型畫出來（掛在 `window.R11View3D`）。前半（鏡頭、骨架、會飄的頭髮）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；後半的 `create()` 才用到畫布 |
 | `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍、共用的身體和玩家；每個造型一個檔案，選到才下載 |
 | `models/*.py` | 做模型的程式（Blender 的 `bpy`）：`cast.py` 每個造型的頭髮和衣服、`people.py` 共用的身體和衣服頭髮的做法、`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js` |
-| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面、快取版本號（和新版本提醒）八組測試 |
+| `tools/motion.js` | 動作檢視（掛在 `window.R11Motion`）。前半（`create`、`rehearse`）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；只有網址有 `?motion` 才下載 |
+| `tools/filmstrip.py` | 用 Playwright 凍結時間、一格一格拍動作檢視或觀戰模式，拼成連續動作圖 |
+| `MOTION.md` | 動作哪裡不自然：哪張圖的第幾格、量到的數字、哪個任務要處理 |
+| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面（和動作檢視）、快取版本號（和新版本提醒）八組測試 |
 | `.github/workflows/test.yml` | push 到 `main` 和每個 Pull Request 都會自動跑 `npm test` |
 
 ## 座標
@@ -73,13 +78,21 @@
 - 角色像高中生，衣服維持一般運動服：裙子裡面一定要有短褲（`under_shorts`）。
 - `index.html` 裡 `sp`、`cp`、`f`、`cx0`、`cy0` 是鏡頭的變數，畫面的程式不要用同名的區域變數蓋掉。
 
+## 看動作的工具
+
+- 改任何動作，前後都要用 `tools/filmstrip.py` 拍圖、真的打開來看。已知的問題記在 `MOTION.md`，修好了就在那一列寫上。
+- 動作檢視不另外畫動作：每一輪用真的引擎餵一顆球，讓球拍打出那一種球，姿勢用 `playerPose()`，人用 `me3d`、`opp3d`，所以遊戲的動作改了這裡就會跟著變。
+- 加動作：在 `ACTIONS` 加一行。還沒做的標 `todo`（面板顯示「尚未製作」），做好了要拿掉；`view3d.test.js` 會檢查有沒有真的在動，標錯就不會過。
+- 這是開發工具：一般玩家不會下載，不進 `package.json`。`refs/` 裡的圖不上傳（repo 是公開的）。
+- `filmstrip.py` 同一個指令拍兩次，人和球會一模一樣；某一格不是 3D 畫面或時間間隔不對就會報錯。不凍結時間的話，沒有顯示卡的電腦跑得慢，`watch3d` 會換回 2D。
+
 ## 規定
 
 - 不要加框架、建置工具或 npm 套件；真的需要，先開 Issue 討論。
   - 唯一的例外是連線對戰用的 PeerJS（Issue #11 討論後同意）：從 cdnjs 載入、鎖定版本並加 `integrity`，只在按「建立房間」或「加入房間」時才載入。換版本要一起更新 `index.html` 的 `PEER_SRC` 和 `PEER_SRI`。
   - 3D 也沒有用函式庫（`view3d.js` 直接用 WebGL2）。Blender 只在改模型的時候用，做好的 `models/*.js` 直接放在網站上，遊戲本身還是沒有建置步驟。
 - 從另一台裝置收到的資料都不能直接相信：數字要檢查、事件只留認得的欄位（`online.js` 的 `cleanEvent`、`readInput`），顯示文字一律用 `textContent`。
-- 不要用 `<script type="module">` 或 `import`：用 `file://` 打開 `index.html` 時瀏覽器會擋 ES module。照現在的寫法，每個 .js 包成立即執行的函式，在瀏覽器掛到 `window`（`PingPong`、`R11Skins`、`R11Records`、`R11Online`、`R11View3D`、`R11Models`），在 Node 用 `module.exports`。
+- 不要用 `<script type="module">` 或 `import`：用 `file://` 打開 `index.html` 時瀏覽器會擋 ES module。照現在的寫法，每個 .js 包成立即執行的函式，在瀏覽器掛到 `window`（`PingPong`、`R11Skins`、`R11Records`、`R11Online`、`R11View3D`、`R11Models`、`R11Motion`），在 Node 用 `module.exports`。
 - 畫面上的文字一律用繁體中文（台灣用語）。
 - `localStorage` 的讀寫都要包在 `try/catch` 裡，有些瀏覽器會擋。
 - 新動畫要尊重 `prefers-reduced-motion`（`index.html` 的 `reduced`、`skins.js` 的 `st.reduced`）：開啟時停止晃動或改成簡化版。
@@ -87,7 +100,7 @@
 - 遊戲規則要符合正式桌球：11 分且領先 2 分才贏；每 2 分換發，10:10 後每分換；發球要先彈自己這邊；發球擦網後落在對面要重發；擦到桌邊算好球（`stepBall` 判落台時桌面範圍多算一個球半徑 `R`）。桌子是厚 `TABLE_T` 的板子：球從桌面以下往桌子裡跑（端線、邊線外低低地打，或從桌底往上），`stepBall` 會讓它撞到側面或底面彈開（`tableSide` 事件），不會穿過去。多局制（`createGame` 的 `bestOf`：1、3、5）時，上一局先接發球的人下一局先發球。正式比賽每局還要換邊，但兩人共用一台裝置換邊沒有意義，所以不做。
 - 改難度（`engine.js` 的 `DIFFS`）或打法（`STYLES`）後，每個造型的「難度越高 R-11 得分越多」（看 R-11 拿到的分數比例，簡單 < 普通 < 困難 < 極難）都必須仍然成立，`selfplay.test.js` 會檢查。
 - 造型必須是原創設計，不要畫現有的動漫角色、髮型組合、制服、吉祥物或品牌圖案，這個遊戲會公開在網路上。
-- `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。`models/*.js` 的版本號寫在 `MODELS`。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
+- `index.html` 載入每個 .js 都帶 `?v=內容雜湊`（GitHub Pages 每個檔案各自快取，不然會新的 index.html 配到舊的 engine.js）。`models/*.js` 的版本號寫在 `MODELS`，`tools/motion.js` 的寫在 `MOTION`。改了任何 .js 都要跑 `node cache.test.js --fix` 更新版本號，`cache.test.js` 會檢查。
 - 新版本提醒（`index.html` 的「新版本提醒」那一段）：選單、暫停、結束畫面開著時，隔一陣子抓一次 `index.html` 來比，不一樣就顯示 `#bNew`「有新版本，點一下更新」，按了才重新載入。比賽中不抓，連線中不顯示，`file://` 不作用。
   - 比的是整份 `index.html`（.js 有改的話，裡面的 `?v=` 也會跟著變），所以不用另外改版本號；只改文件或測試時不會跳提醒。
   - 一打開就是瀏覽器留著的舊網頁時，靠「正在跑的 CSS、主程式、各個 .js 的版本號在不在新的那一份裡」判斷，所以 `<style>` 要留著 `id="css"`，主程式要留在 `index.html` 裡。

@@ -900,6 +900,6 @@
     if (pvp) padHeight(g.pad2, b, live && g.hitter === 'p' && b.z < 0, dt);
   }
 
-  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, HIT_DZ, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, edgeMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
+  const API = { _test: { point, resetForServe, afterPoint, playerHit, robotHit, planRobot, nextGame, checkHits, swingPath, timingOf }, BEST_OF, BREAK_SECS, G, R, HX, HZ, NET_H, NET_X, FLOOR, HIT_DZ, PAD, ROB, BODY, FAR, ASSIST, DIFFS, STYLES, setStyle, SPIN, SPINFX, createGame, update, serve, stepBall, servePlan, aimVelocity, netMargin, edgeMargin, predictBounce, predictSweet, receiveZ, aimRecv, assistStep, timingOf, spinAccel, receiveKick, movePad, updateBody, setRng: (f) => { rng = f; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PingPong = API;
 })(this);
