@@ -82,7 +82,7 @@ button { font: inherit; color: inherit; }
 .banner.mid { top: var(--bt); }
 .banner.side { left: var(--bl); right: auto; width: var(--bw); top: var(--bt); padding: 0; }
 .banner.side .main { font-size: var(--bf); text-wrap: balance; }
-.banner.side .sub { font-size: 13px; padding: 3px 10px; }
+.banner.side .sub { font-size: 13px; padding: 3px 10px; border-radius: 14px; word-break: keep-all; } /* 太長就在逗號或空格換行，不斷在字中間 */
 @media (min-aspect-ratio: 6/5) {
   .banner.side, .banner.mid { top: 38px; width: calc(50% - 104px); padding: 0; } /* 38px：在左上角的標籤下面 */
   .banner.side.good, .banner.mid.good { left: 0; right: auto; justify-items: end; text-align: right; }
@@ -483,7 +483,7 @@ button { font: inherit; color: inherit; }
 <script src="skins.js?v=0d7b1e89"></script>
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
-<script src="cheer.js?v=2e975ed0"></script>
+<script src="cheer.js?v=5572e117"></script>
 <script src="view3d.js?v=caf93f5e"></script>
 <script>
 (function () {

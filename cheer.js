@@ -6,7 +6,7 @@
 //   lose 失分　pity 可惜的失分（對方精彩得分）　lost 輸掉整局
 // 得分後的空檔一樣是 1.55 秒：演出在那之前就接回準備姿勢；離開空檔時（發球、新的一局）馬上收掉。
 //
-// 新增造型：在 SHOWS 加一份，六種都要有（lose 沒寫就用 pity 的一半，lost 沒寫就用 pity）。cheer.test.js 會真的演一遍檢查。
+// 新增造型：在 SHOWS 加一份，六種都要有（lost 沒寫就用 pity）。cheer.test.js 會真的演一遍檢查。
 (function (root) {
   'use strict';
   const E = typeof module !== 'undefined' && module.exports ? require('./engine.js') : root.PingPong;
