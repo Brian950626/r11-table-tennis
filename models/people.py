@@ -271,13 +271,10 @@ def torso_fn(rows, grow=0.0, zc=0.004):
     return f
 
 
-def arm_weight(v):
-    """衣服上的點有多少跟著上臂動（右手邊；左手邊傳鏡射過的點）"""
-    q = v - SHR
-    s = q @ ARM_DIR
-    perp = np.linalg.norm(q - s[:, None] * ARM_DIR, axis=1)
-    inner = (q @ vec(ARM_DIR[1], -ARM_DIR[0], 0)) > 0  # 靠身體那一側
-    return smoothstep(-0.055, 0.055, s) * np.where(inner, 1 - smoothstep(0.055, 0.092, perp), 1.0) * (v[:, 0] > 0.09)
+def arm_weight(v, near):
+    """衣服上的點有多少跟著上臂動（右手邊；左手邊傳鏡射過的點）。near：這個點比較靠近袖子還是身體（離身體多遠減離袖子多遠）。
+    袖子要整圈跟著手臂，舉手時袖口才不會扁掉、破掉；腋下和身體側面慢慢變少，舉手時衣服跟著被拉起來"""
+    return smoothstep(-0.055, 0.055, (v - SHR) @ ARM_DIR) * smoothstep(-0.07, 0.035, near(v)) * (v[:, 0] > 0.09)
 
 
 def hip_weight(y):
@@ -285,9 +282,9 @@ def hip_weight(y):
     return smoothstep(0.985, 0.80, y)
 
 
-def shirt_skin(p, lo=0.97, hi=1.20):
+def shirt_skin(p, lo=0.97, hi=1.20, near=None):
     v = p.v
-    r, l = arm_weight(v), arm_weight(v * vec(-1, 1, 1))
+    r, l = (arm_weight(v, near), arm_weight(v * vec(-1, 1, 1), near)) if near else (np.zeros(len(v)), np.zeros(len(v)))  # 沒有 near：下襬，跟手臂無關
     sr, sl = (v - SHR) @ ARM_DIR, (v * vec(-1, 1, 1) - SHR) @ ARM_DIR
     er, el = smoothstep(0.24, 0.34, sr), smoothstep(0.24, 0.34, sl)
     c = smoothstep(lo, hi, v[:, 1])
@@ -305,17 +302,20 @@ def shirt(P, pal, rows, sleeve=0.145, r0=0.060, r1=0.068, hem=0.905, grow=0.0, t
     if not long:
         bare_arms(P, sleeve)
 
+    def tube_fn(q):
+        if long:
+            m = SHR + ARM_DIR * 0.27
+            return np.minimum(sd_cone(q, a, m, r0 - 0.005, (r0 + r1) / 2), sd_cone(q, m, end + ARM_DIR * 0.03, (r0 + r1) / 2, r1))
+        return sd_cone(q, a, end + ARM_DIR * 0.06, r0 - 0.005, r1 + (r1 - r0) * 0.4)
+
     def f(p):
         q = p.copy()
         q[..., 0] = np.abs(q[..., 0])
         t = smax(smax(tf(p), hem - p[..., 1], 0.006), p[..., 1] - 1.505, 0.004)
+        s = tube_fn(q)
         if long:
-            m = SHR + ARM_DIR * 0.27
-            s = np.minimum(sd_cone(q, a, m, r0 - 0.005, (r0 + r1) / 2), sd_cone(q, m, end + ARM_DIR * 0.03, (r0 + r1) / 2, r1))
             u = (q - SHR) @ ARM_DIR  # 袖口收窄
             s = smax(s, np.linalg.norm(q - SHR - u[..., None] * ARM_DIR, axis=-1) - (r1 - 0.42 * np.maximum(0, u - sleeve + 0.045)), 0.012)
-        else:
-            s = sd_cone(q, a, end + ARM_DIR * 0.06, r0 - 0.005, r1 + (r1 - r0) * 0.4)
         s = smax(s, (q - end) @ ARM_DIR, 0.004)
         d = smin(t, s, 0.030)
         if folds:  # 衣服的皺褶：腰側、腋下淡淡的斜紋
@@ -329,7 +329,7 @@ def shirt(P, pal, rows, sleeve=0.145, r0=0.060, r1=0.068, hem=0.905, grow=0.0, t
         return d
     lo, hi = (-0.48 if long else -0.36, hem - 0.02, -0.16), (0.48 if long else 0.36, 1.53, 0.17)
     s = solid(f, lo, hi, 0.0085, tris, pal, sym=True)
-    return shirt_skin(s), f
+    return shirt_skin(s, near=lambda v: tf(v) - tube_fn(v)), f
 
 
 def sleeve_ring(pal, at, r, width=0.014, thick=0.0035, bone=None):

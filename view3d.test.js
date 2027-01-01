@@ -59,6 +59,15 @@ for (const [id, name, m] of people) {
   ok(m.t + body.t <= LIMIT.person, `${name}：全身 ${m.t + body.t} 個三角形（上限 ${LIMIT.person}）`);
   const top = m.min[1] + m.size[1], low = Math.min(m.min[1], body.min[1]);
   ok(top > 1.62 && top < 1.95 && low > -0.02 && low < 0.02, `${name}：站直時腳踩在地上、頭頂高 ${top.toFixed(2)} 公尺`);
+  // 上臂中段（離肩膀 11～15 公分）的袖子：有一部分跟著身體的話，舉手時袖口會扁掉、破掉。0.19、1.44 是肩膀，55 度是手臂往下的角度（models/people.py）
+  const c = Math.cos(55 * Math.PI / 180), d = -Math.sin(55 * Math.PI / 180); let n = 0, least = 1;
+  for (let i = 0; i < m.n; i++) {
+    const [x, y, z] = [0, 1, 2].map((j) => m.min[j] + m.pos[i * 3 + j] / 65535 * m.size[j] - [0.19, 1.44, 0][j]), t = x * c + y * d, w = { arm: 0, hair: 0 };
+    if (t < 0.11 || t > 0.15 || Math.hypot(x - t * c, y - t * d, z) > 0.074) continue;
+    for (let k = 0; k < 4; k++) { const b = m.bone[i * 4 + k]; if (b === V.ID.armR) w.arm += m.wt[i * 4 + k] / 255; else if (m.wt[i * 4 + k] && (b === V.ID.head || b >= V.CHAIN0)) w.hair = 1; }
+    if (!w.hair) { n++; least = Math.min(least, w.arm); }
+  }
+  ok(n >= 8 && least > 0.95, `${name}：袖子整圈跟著手臂，舉手時不會破掉（最少 ${(least * 100).toFixed(0)}%）`);
 }
 for (const id of Object.keys(packs)) {
   const kb = zlib.gzipSync(read(`models/${id}.js`), { level: 9 }).length / 1024, max = id === 'base' ? LIMIT.base : LIMIT.skin;

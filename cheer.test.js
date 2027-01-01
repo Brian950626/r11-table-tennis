@@ -4,6 +4,7 @@
 //   3. 真的演一遍：從揮拍接過去、接回準備姿勢都不會跳動；手臂不會拉長、手不會穿過頭；踩著的腳不會滑；下一球發球前演完
 //   4. 玩家：普通得分、失分時球拍照樣跟著手指；從背後看得出來在高興還是難過
 //   5. 一發球就收掉、暫停時停住、擦網重發不演；「減少動態效果」、2D 立繪、兩人共用一台用簡化版
+//   6. 鏡頭：精彩得分輕輕推近、發球前回到原位；結束畫面看得到贏的人，不會被卡片擋住
 // 執行：node cheer.test.js
 const fs = require('fs');
 const path = require('path');
@@ -221,5 +222,54 @@ console.log('\n收掉和簡化版');
     const sway = Math.max(...JOINTS.map((j) => Math.max(...C.map((f) => dist(at(f.r.K[j]), at(C[0].r.K[j])))))), lean = Math.max(...F.map((f) => { const K = f.r.K, m = [(K.shL.x + K.shR.x) / 2, (K.shL.y + K.shR.y) / 2]; return Math.max(Math.abs(m[0] - K.hip.x), Math.abs(K.shL.y - K.shR.y)); }));
     ok(sway < 0.03 && lean < 0.05, `${nameOf(id)}：「減少動態效果」時擺好就不晃（${cm(sway)} 公分）；2D 的立繪上身一直是正的（歪 ${cm(lean)} 公分）`);
   }
+}
+
+// ---------------- 6. 鏡頭 ----------------
+console.log('\n鏡頭');
+{
+  const DT = 1 / 60, pt = (o) => Object.assign({ kind: 'point', winner: 'p', hitter: 'p', reason: 'miss', rally: 4, shot: 'loop', over: false, gameOver: false }, o);
+  // 每一格推近多少（0 原位～1 推到底）。phase(t) 這時的階段
+  const run = (o, secs, phase, still) => { const c = CH.create(), out = []; c.point(pt(o), { p: 'player', r: 'kage' }); for (let i = 1; i * DT <= secs; i++) { const t = i * DT; c.still = !!(still && still(t)); const Z = c.zoom(DT, phase ? phase(t) : 'dead'); out.push({ t, w: Z ? Z.w : 0, who: Z && Z.who }); } return out; };
+  const top = (L) => Math.max(...L.map((q) => q.w)), step = (L) => Math.max(...L.map((q, i) => Math.abs(q.w - (i ? L[i - 1].w : 0)))), from = (L, t) => L.filter((q) => q.t >= t);
+  ok(top(run({}, 2)) === 0 && CH.create().zoom(DT, 'rally') === null, '普通得分和比賽中鏡頭不動');
+  const G = run({ rally: 12 }, 2), R = run({ winner: 'r', hitter: 'r', shot: 'smash' }, 2);
+  ok(top(G) > 0.99 && top(R) > 0.99 && G.find((q) => q.w > 0.5).who === 'p' && R.find((q) => q.w > 0.5).who === 'r', '精彩得分：往得分的人推近');
+  ok(top(from(G, GAP - 0.02)) === 0 && step(G) < 0.06, `下一球發球前就回到原位（${GAP} 秒），而且很慢（一格最多 ${(step(G) * 100).toFixed(1)}%）`);
+  const B = run({ gameOver: true }, 6, (t) => (t < GAP ? 'dead' : t < GAP + E.BREAK_SECS ? 'break' : 'serveWait')), O = run({ gameOver: true, over: true }, 6, (t) => (t < GAP ? 'dead' : 'over'));
+  ok(top(from(B, 3)) > 0.99 && top(from(B, GAP + E.BREAK_SECS - 0.02)) === 0 && Math.min(...from(O, 1).map((q) => q.w)) > 0.99, '拿下一局：下一局開始前回到原位；整場打完就停在贏的人');
+  const S = run({ rally: 12 }, 2, (t) => (t < 0.8 ? 'dead' : 'serveWait')), P = run({ rally: 12 }, 3, null, (t) => t > 0.4 && t < 2);
+  ok(top(from(S, 1.02)) === 0 && step(S) < 0.13, `提早發球：0.2 秒內回到原位（一格最多 ${(step(S) * 100).toFixed(1)}%）`);
+  ok(Math.abs(P.find((q) => q.t > 1.9).w - P.find((q) => q.t > 0.45).w) < 1e-9 && top(from(P, 2)) > 0.99, '暫停時鏡頭也停住');
+  // 放大以後還是蓋滿整個畫面，2D 的背景才不會露出邊邊
+  let gap = 0; for (const [W, H] of [[390, 844], [1280, 720]]) for (const bx of [0.05, 0.3, 0.9]) for (const by of [0.1, 0.5, 0.95]) for (const k of [1, 1.15, 2.4]) for (const X of [0.2, 0.5]) for (const Y of [0.3, 0.6]) { const Z = CH.zoomTo({ x: bx * W, y: by * H }, k, X * W, Y * H, W, H); gap = Math.max(gap, Z.x, Z.y, W - (Z.k * W + Z.x), H - (Z.k * H + Z.y)); }
+  ok(gap < 1e-6, '放大後蓋滿整個畫面');
+  // 直的畫面，得分的大字在 R-11 旁邊：不蓋到 R-11（推近時大一點、手也會伸出去），不超出畫面，字不會太小
+  let over = '', least = 99; for (const [W, m, top] of [[390, 99, 217], [390, 96, 135], [360, 90, 130], [375, 94, 136], [412, 105, 236], [768, 176, 131]]) for (let x = -1; x <= 1; x += 0.25) for (const text of ['得分！', '失分', '扣殺得分！', '輸了這局', '你贏得比賽！', '對手拿下第 1 局']) {
+    const ox = W / 2 + x * m, b = CH.beside(W, { x: ox, top, m }, text); least = Math.min(least, b.bf);
+    if (b.bl < 0 || b.bl + b.bw > W || (b.bl < ox + m * 0.42 && b.bl + b.bw > ox - m * 0.42) || b.bt < 110) over = `${W} 寬、R-11 在 ${x}：「${text}」`;
+  }
+  ok(!over && least >= 22, `直的畫面，得分的大字在 R-11 旁邊，不蓋到臉（最小 ${least} 像素）${over ? '，蓋到了：' + over : ''}`);
+  const C = CH.create(); C.point(pt({ gameOver: true, over: true }), { p: 'player', r: 'kage' }); const calm = { calm: true }; let s0, s1; for (let i = 0; i < 60; i++) s0 = C.step('p', DT, 'over', calm).spin; C.front = true; s1 = C.step('p', DT, 'over', calm).spin;
+  ok(s0 === 0 && Math.abs(Math.abs(s1) - Math.PI) < 1e-6, '「減少動態效果」時玩家贏了不跳起來轉身，換到結束畫面時已經面向鏡頭');
+  // 結束畫面：贏的人（頭、手、球拍）在卡片旁邊，不會被擋住、也不會跑出畫面。card：卡片的左邊、上面在第幾個像素
+  const SIZES = [['電腦', 1280, 720, true, 794, 105], ['大螢幕', 1920, 1080, true, 1434, 285], ['手機直拿', 390, 844, false, 16, 330], ['小手機', 360, 640, false, 16, 170], ['手機橫拿', 844, 390, true, 358, 16], ['小手機橫拿', 667, 375, true, 291, 16], ['平板直拿', 768, 1024, false, 169, 510], ['平板橫拿', 1024, 768, true, 549, 130]];
+  const pose = {}; for (const id of everyone) { const Q = perform(id, 'game', { last: true, secs: 9 }); pose[id] = Q.out.filter((f) => f.t > 2).map((f) => f[Q.me]); }
+  for (const [name, W, H, wide, left, tp] of SIZES) {
+    let bad = '', small = 9999;
+    for (const id of everyone) {
+      const K0 = pose[id][0].K, c = CH.podium(W, H, { wide, left, top: tp }, [K0.hip.x, K0.hip.z], CH.SHOWS[id].game.room), see = ([x, y, z]) => { const dx = x - c.x, dy = y - c.y, dz = z - c.z, d = -dy * c.sp - dz * c.cp; return { x: c.cx0 + c.f * dx / d, y: c.cy0 - c.f * (dy * c.cp - dz * c.sp) / d, s: c.f / d }; };
+      const out = (q, r) => { const a = see(q); return a.x - r * a.s < 0 || a.x + r * a.s > (wide ? left : W) || a.y - r * a.s < 0 || (!wide && a.y > tp); };
+      for (const { K, head } of pose[id]) {
+        const nk = at(K.neck), top = nk.map((x, j) => x + head[0][j] * 0.2); small = Math.min(small, see(nk).s);
+        if (out(top, 0.15)) bad = `${nameOf(id)}的頭`; else if (out(at(K.blade), 0.08) && (wide || see(at(K.blade)).y < tp)) bad = `${nameOf(id)}的球拍`; else if (out(at(K.handL), 0.08) && (wide || see(at(K.handL)).y < tp)) bad = `${nameOf(id)}的左手`;
+      }
+      const look = see(at(K0.neck)); if (Math.abs(look.x - (wide ? left / 2 : W / 2)) > W * 0.1) bad = `${nameOf(id)}不在中間`;
+    }
+    ok(!bad, `結束畫面 ${name} ${W}×${H}：贏的人整個上半身都看得到，沒有被卡片擋住（一公尺至少 ${small.toFixed(0)} 像素）${bad ? '，看不到' + bad : ''}`);
+  }
+  // 只在畫的時候換鏡頭：滑鼠、觸控的換算用的 cam、f、cx0、cy0 不能動
+  const code = (html.match(/ {2}function direct\(dt\) \{[\s\S]*?\n {2}\}\n/) || [''])[0];
+  ok(code.length > 100 && !/\b(f|sp|cp|cx0|cy0|cam\.\w+|camBase\.\w+|camOff|camPan) [-+*]?= /.test(code) && !/fitCamera|placeCamera/.test(code), '鏡頭只在畫的時候換，不影響滑鼠和觸控');
+  ok(/isLocalPvp\(\)\) return/.test(code) && /reduced/.test(code), '兩人共用一台和「減少動態效果」時不推近');
 }
 done();

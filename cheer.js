@@ -38,7 +38,7 @@
   const HANG = { l: ['w', -0.06, -0.53, 0.05], le: [-0.4, 0, -0.9], lh: ['w', 0, -1, 0.15], lp: ['w', 1, 0, 0] }; // 空著的手垂在旁邊
   // 一段演出。pose：主要的姿勢；keys：[第幾秒, 跟主要的姿勢哪裡不一樣]，中間平滑地轉過去，演完停在最後一個。其他欄位：
   //   hops 跳：[第幾秒離地, 跳多高, 在空中往右轉幾度]　loop 從第幾秒開始重複（最後一個 key 要跟那一秒的一樣）　still「減少動態效果」時擺哪一個 key（預設最後一個）
-  //   in 幾秒接過來（預設到第一個 key）　hold 第幾秒開始接回去
+  //   in 幾秒接過來（預設到第一個 key）　hold 第幾秒開始接回去　room（game 才有）這個姿勢伸到離桌面多高、往旁邊伸多寬，結束畫面照它決定人要多大
   const show = (pose, keys, more) => P({ keys: keys.map(([t, c]) => [t, P(pose, c)]) }, more);
   const SHOWS = {
     // 經典（桌球社王牌）：乾淨俐落
@@ -53,7 +53,7 @@
         great: show(G, [[0.24, LOW], [0.44, {}], [0.74, { kn: 14, l: ['b', -0.1, -0.17, 0.27] }], [0.92, { kn: 9 }]], { hops: [[0.3, 0.17]] }), // 舉拍過頭小跳
         pity: show(L, [[0.34, { hp: 6, lean: -1, roll: 0, sh: 0.02 }], [0.64, { sh: -0.02 }], [0.9, {}]]), // 叉腰、低頭吐氣
         lose: show(P(L, HANG, { lean: 7, hp: -17, roll: 0 }), [[0.34, { hp: 0, lean: 3, sh: 0.01 }], [0.6, { sh: -0.01 }], [0.85, {}]]),
-        game: show(V, [[0.24, P(LOW, { l: ['w', -0.24, -0.2, 0.24], lp: ['w', 0.9, 0, -0.3] })], [0.5, {}], [0.76, { l: ['w', -0.39, 0.33, 0.14], lh: ['w', -0.5, 1, 0.1] }], [1.02, { l: ['w', -0.23, 0.41, 0.14], lh: ['w', 0.15, 1, 0.1] }], [1.28, { l: ['w', -0.39, 0.33, 0.14], lh: ['w', -0.5, 1, 0.1] }]], { loop: 0.76, still: 1 }), // 舉拍、揮手致意
+        game: show(V, [[0.24, P(LOW, { l: ['w', -0.24, -0.2, 0.24], lp: ['w', 0.9, 0, -0.3] })], [0.5, {}], [0.76, { l: ['w', -0.39, 0.33, 0.14], lh: ['w', -0.5, 1, 0.1] }], [1.02, { l: ['w', -0.23, 0.41, 0.14], lh: ['w', 0.15, 1, 0.1] }], [1.28, { l: ['w', -0.39, 0.33, 0.14], lh: ['w', -0.5, 1, 0.1] }]], { loop: 0.76, still: 1, room: [1.47, 0.72] }), // 舉拍、揮手致意
       };
     })(),
     // 櫻（傲嬌）：高興被看到會不好意思，馬上別過頭
@@ -82,7 +82,7 @@
         great: show(G, [[0.24, { kn: 48, lean: 28, hp: -24, sz: 0, l: ['b', -0.02, -0.28, 0.26], lh: ['w', 0.2, 0.6, 0.75], r: ['b', 0.02, -0.28, 0.26], rp: ['w', -0.3, 0.8, 0.5] }], [0.44, { lean: -30, hp: 50 }], [0.58, {}], [0.66, { lean: -24 }], [0.74, {}], [0.82, { lean: -24 }], [0.9, {}]], { still: 2 }), // 雙拳、仰天大吼
         pity: show(L, [[0.34, { lean: 6, hp: -8, kn: 30 }], [0.6, {}], [0.88, { lean: -9, hp: 20 }]]), // 抱頭後仰
         lose: show(P(L, DOWN, { kn: 14, lean: -4, hp: 8 }), [[0.36, { lean: 3, hp: -4 }], [0.62, {}]]),
-        game: show(V, [[0.24, { kn: 44, lean: 20, hp: -10, l: ['b', -0.14, -0.34, 0.12], r: ['w', 0.16, -0.24, 0.2], rp: ['w', 0.1, 0.5, 0.85], rf: ['w', -0.15, -0.5, 0.85] }], [0.5, {}], [0.9, {}], [1.2, { kn: 24, lean: -3, hp: 14, r: ['w', 0.1, 0.42, 0.14] }], [1.44, {}]], { hops: [[0.3, 0.26]], loop: 0.9 }), // 跳起來指天空
+        game: show(V, [[0.24, { kn: 44, lean: 20, hp: -10, l: ['b', -0.14, -0.34, 0.12], r: ['w', 0.16, -0.24, 0.2], rp: ['w', 0.1, 0.5, 0.85], rf: ['w', -0.15, -0.5, 0.85] }], [0.5, {}], [0.9, {}], [1.2, { kn: 24, lean: -3, hp: 14, r: ['w', 0.1, 0.42, 0.14] }], [1.44, {}]], { hops: [[0.3, 0.26]], loop: 0.9, room: [1.47, 0.52] }), // 跳起來指天空
       };
     })(),
     // 喵喵（變化多端）：貓掌
@@ -142,7 +142,7 @@
         great: show(G, [[0.2, P(LOW, { r: ['w', 0.16, -0.22, 0.24], rp: ['w', 0.1, 0.5, 0.85], rf: ['w', -0.15, -0.5, 0.85] })], [0.44, {}], [0.62, { kn: 22, l: ['w', -0.2, 0.42, 0.14], r: ['w', 0.2, 0.42, 0.14] }], [0.82, {}], [1.04, { kn: 16 }]], { hops: [[0.24, 0.16], [0.68, 0.14]], hold: 1.1 }), // 雙手高舉連跳
         pity: show(L, [[0.4, {}], [0.66, PUFF], [0.92, {}], [1.18, PUFF], [1.44, {}]], { loop: 0.92 }), // 撐膝喘氣
         lose: show(P(L, { kn: 32, lean: 32, hp: -16, sz: 0.05, l: ['p', -0.17, -0.12, 0.2], r: ['p', 0.17, -0.12, 0.2] }), [[0.4, {}], [0.7, { lean: 30, hp: -12 }]]),
-        game: show(V, [[0.36, {}], [0.7, { lean: -16 }], [1, { kn: 8, lean: -9, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2] }], [1.3, { kn: 16, lean: -6, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2], l: ['w', -0.43, 0.3, 0.02], r: ['w', 0.43, 0.3, 0.02] }], [1.6, { kn: 8, lean: -9, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2] }]], { loop: 1, still: 2 }), // 像衝過終點線
+        game: show(V, [[0.36, {}], [0.7, { lean: -16 }], [1, { kn: 8, lean: -9, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2] }], [1.3, { kn: 16, lean: -6, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2], l: ['w', -0.43, 0.3, 0.02], r: ['w', 0.43, 0.3, 0.02] }], [1.6, { kn: 8, lean: -9, ur: [0, 0, 0, 0], fl: [-0.12, -0.12, 0], fr: [0.12, 0.08, 0.2] }]], { loop: 1, still: 2, room: [1.16, 0.88] }), // 像衝過終點線
       };
     })(),
     // 眠（愛睏）：全部慢半拍
@@ -172,7 +172,7 @@
         lose: show(P(HANG, { kn: 26, lean: 26, hp: -36, sh: -0.02 }), [[0.3, { lean: 19, hp: -6, sh: 0.015 }], [0.58, {}]]), // 肩膀垮下、低頭
         pity: show({ kn: 22, lean: 4, hp: 20, l: ['h', -0.12, 0.17, -0.15], le: [-1, 0.25, 0], lh: ['h', 0.93, 0.3, -0.05], lp: ['h', 0, 0.1, 1] }, [[0.26, { lean: 14, hp: 0, l: ['h', -0.3, 0.14, -0.04] }], [0.46, {}], [0.6, { l: ['h', -0.09, 0.2, -0.15] }], [0.74, { l: ['h', -0.13, 0.155, -0.15], hp: 17 }], [0.88, { hp: 14, lean: 6 }]]), // 抓後腦、往後仰
         lost: show(B, [[0.5, {}], [1.1, { lean: 48, hp: -36, sh: 0.015 }], [1.7, {}]], { loop: 0.5 }), // 雙手撐膝、低頭
-        game: show(V, [[0.24, LOW], [0.5, { l: ['b', -0.1, -0.24, 0.22], r: ['w', 0.14, 0.3, 0.16] }], [0.72, {}], [1.3, {}], [1.6, { kn: 18, l: ['b', -0.1, -0.2, 0.26], r: ['w', 0.14, 0.45, 0.12] }], [1.84, {}]], { hops: [[0.3, 0.2, 180]], loop: 1.3, still: 2 }), // 轉身面向鏡頭、舉拍
+        game: show(V, [[0.24, LOW], [0.5, { l: ['b', -0.1, -0.24, 0.22], r: ['w', 0.14, 0.3, 0.16] }], [0.72, {}], [1.3, {}], [1.6, { kn: 18, l: ['b', -0.1, -0.2, 0.26], r: ['w', 0.14, 0.45, 0.12] }], [1.84, {}]], { hops: [[0.3, 0.2, 180]], loop: 1.3, still: 2, room: [1.47, 0.5] }), // 轉身面向鏡頭、舉拍
       };
     })(),
   };
@@ -255,16 +255,49 @@
   const ZERO = [0, 0, 0, 0], list = (q, k, d) => { const a = q[0][k] || d || ZERO, b = q[1][k] || d || ZERO; return a.map((x, i) => x + (b[i] - x) * q[2]); };
   const toe = (u) => 0.13 * Math.sin(u[3]) - 0.07 * (1 - Math.cos(u[3])); // 腳跟抬起來，腳踝高多少
 
+  // ---------------- 鏡頭 ----------------
+  // 只換「怎麼畫」（index.html 的 direct()）：滑鼠、觸控的換算和引擎照樣用原本的鏡頭，不影響操作。
+  // 精彩得分、拿下一局：往得分的人輕輕推近，下一球發球前回到原位。p、r 放大幾倍（R-11 離得遠，多推一點）；from 第幾秒開始、in 推多久、out 回來多久、cut 提早發球時幾秒內回來
+  const PUSH = { p: 1.1, r: 1.18, from: 0.1, in: 0.6, out: 0.5, cut: 0.2 };
+  // 放大 k 倍，原本在畫面上 B 的東西移到 (X, Y)。2D 的背景是一張圖，外面沒有東西，所以還是要蓋滿整個畫面；free：3D 沒有這個限制
+  function zoomTo(B, k, X, Y, W, H, free) { const x = X - k * B.x, y = Y - k * B.y; return free ? { k, x, y } : { k, x: clamp(x, W - k * W, 0), y: clamp(y, H - k * H, 0) }; }
+  // 結束畫面：鏡頭在贏的人正前方，人放在卡片旁邊。card：wide 卡片在右邊（不然在下面），left、top 卡片的位置（像素）；at 人站的地方 [x, z]；room 見上面
+  function podium(W, H, card, at, room) {
+    const [high, half] = room || [1.1, 0.5], wide = card.wide, y = wide ? 0.5 : 0.2, X = wide ? card.left / 2 : W / 2, Y = wide ? H * 0.52 : card.top - 14; // 離桌面 y 公尺的地方放在 (X, Y)
+    const s = Math.max(60, Math.min(wide ? H * 0.417 : W * 0.68, (Y - 14) / (high - y), (X - 6) / half)), d = 2.9, a = (wide ? 7 : 6) * rad, sp = Math.sin(a), cp = Math.cos(a); // s 一公尺幾像素
+    return { x: at[0], y: y + d * sp, z: at[1] + d * cp, sp, cp, f: s * d, cx0: X, cy0: Y, W, H, rot: false };
+  }
+
+  // 直的畫面，得分的大字放哪裡：R-11 旁邊比較空的那一邊，不蓋到臉、也不擋到玩家的動作。opp：R-11 在畫面上 { x 左右, top 頭頂, m 一公尺幾像素 }。
+  // 回傳像素：bl 左邊、bw 寬、bt 上面（比分的下面是 118）、bf 字的大小（一行放不下就分兩行）
+  function beside(W, opp, text) {
+    const half = opp.m * 0.5 + 8, l = opp.x - half - 8, r = W - 8 - opp.x - half, bw = Math.round(clamp(Math.max(l, r), 90, W * 0.5));
+    const n = [...text].reduce((a, c) => a + (c.charCodeAt(0) < 256 ? 0.56 : 1.06), 0), one = bw / n;
+    return { bl: l >= r ? 8 : W - 8 - bw, bw, bt: Math.round(Math.max(118, opp.top - 30)), bf: Math.round(clamp(one >= 24 ? one : bw / (n / 2 + 0.8), 20, 42)) };
+  }
+
   // 兩個人的演出。point：得分了；step：playerPose() 每一格叫一次，回傳這一格要擺的姿勢（沒在演是 null）
   function create() {
     const on = { p: null, r: null };
+    let near = null; // 鏡頭正在推近的那一分
     const api = {
       still: false, // 暫停中：停在現在的樣子
       turn, mix, axes, reach,
       get: (who) => on[who],
-      clear() { on.p = on.r = null; },
+      front: false, // 結束畫面的鏡頭已經換到正面
+      clear() { on.p = on.r = near = null; api.front = false; },
       // ids：兩邊各是誰（造型的 id 或 'player'）
-      point(e, ids) { for (const who of ['p', 'r']) api.start(who, ids[who], kindOf(e, who), e.over ? Infinity : e.gameOver ? GAP + E.BREAK_SECS - 0.6 : 0); },
+      point(e, ids) {
+        for (const who of ['p', 'r']) api.start(who, ids[who], kindOf(e, who), e.over ? Infinity : e.gameOver ? GAP + E.BREAK_SECS - 0.6 : 0);
+        near = kindOf(e, e.winner) === 'win' ? null : { who: e.winner, t: 0, cut: 0, end: e.over ? Infinity : (e.gameOver ? GAP + E.BREAK_SECS : GAP) - 0.05 };
+      },
+      // 鏡頭推近多少：{ who 得分的人, w 0 原位～1 推到底 }，不用推是 null。提早發球就馬上回來
+      zoom(dt, phase) {
+        if (!near) return null;
+        if (!api.still) { near.t += dt; if (phase !== 'dead' && phase !== 'break' && phase !== 'over') near.cut += dt / PUSH.cut; }
+        if (near.cut >= 1 || near.t >= near.end) { near = null; return null; }
+        return { who: near.who, w: smooth((near.t - PUSH.from) / PUSH.in) * (1 - smooth((near.t - near.end) / PUSH.out + 1)) * (1 - smooth(near.cut)) };
+      },
       start(who, id, kind, hold) {
         const S = (Object.prototype.hasOwnProperty.call(SHOWS, id) ? SHOWS[id] : SHOWS.classic)[kind], hops = (S.hops || []).slice(), turned = hops.reduce((a, h) => a + (h[2] || 0), 0);
         hold = hold || S.hold || HOLD;
@@ -282,6 +315,7 @@
         // 跳和轉身
         let up = 0, air = null, spin = 0;
         if (!calm) for (const [t0, h, deg] of A.hops) { const [y, a] = hopAt(t - t0, h); up += y; if (a !== null) air = a; if (deg) spin += deg * spinAt((t - t0) / airTime(h)); }
+        else if (api.front) for (const [, , deg] of A.hops) spin += deg || 0; // 簡化版不跳也不轉身：結束畫面換鏡頭的時候直接轉好
         spin = flat ? 0 : (((spin + 180) % 360) + 360) % 360 - 180; if (spin === -180) spin = 180;
         const k = flat ? 0 : rad, sp = spin * rad, hop = air === null ? 0 : Math.sin(Math.PI * air);
         const tr = num(body, 'turn') * k, pel = num(leg, 'turn') * num(leg, 'hipk', 0.75) * k, sx = num(leg, 'sx'), sz = num(leg, 'sz');
@@ -318,6 +352,6 @@
     return api;
   }
 
-  const API = { kindOf, SHOWS, GAP, create };
+  const API = { kindOf, SHOWS, GAP, PUSH, zoomTo, podium, beside, create };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.R11Cheer = API;
 })(this);
