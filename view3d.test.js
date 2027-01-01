@@ -331,6 +331,13 @@ for (const [id, name, m] of people) {
   const fast = run(false, 1 / 60), slow = run(false, 1 / 20), calm = run(true, 1 / 60);
   ok(!fast.nan && !slow.nan && fast.stretch < 0.02 && slow.stretch < 0.02 && fast.over < 1.5 && slow.over < 1.5, `${name}：猛跑急停時長度不變、不會甩過頭（60 格和 20 格都是；長度差 ${(Math.max(fast.stretch, slow.stretch) * 100).toFixed(0)}%）`);
   ok(calm.moved < 1e-4, `${name}：「減少動態效果」時不晃`);
+  // 按「繼續」之後的第一格，時間間隔常常剛好是 0：除以 0 的話會變成 NaN，之後整場都看不到
+  const C0 = V.makeChains(m.chains), M0 = new Float32Array(V.MAX_BONES * 12), fine = () => C0.every((k) => [...k.x, ...k.v].every((p) => p.every(Number.isFinite)));
+  const step0 = (i, dt) => { for (let b = 0; b < V.CHAIN0; b++) M0.set([1, 0, 0, Math.sin(i / 9) * 0.3, 0, 1, 0, 0, 0, 0, 1, 0], b * 12); V.stepChains(C0, M0, dt, i * 16.7, false); };
+  for (let i = 0; i < 40; i++) step0(i, 1 / 60);
+  const was = JSON.stringify(C0.map((k) => k.x)); step0(39, 0); const held = fine() && JSON.stringify(C0.map((k) => k.x)) === was;
+  for (let i = 40; i < 80; i++) step0(i, 1 / 60);
+  ok(held && fine(), `${name}：時間間隔是 0 的那一格（暫停再繼續）停在原地，之後照樣會動`);
 }
 ok(any >= 3, `${any} 個造型有會飄的東西`);
 
