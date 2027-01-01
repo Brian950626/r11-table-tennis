@@ -21,7 +21,7 @@
   // x：球來的左右位置（自己的視角，正的是持拍手那邊）　secs：一輪幾秒　span：畫面要拍到幾公尺寬
   // mix：玩家怎麼揮（bot.js）　diff：R-11 怎麼打（engine.js 的 DIFFS）　todo：還沒有做動作　note：現在的樣子，面板上會顯示
   const ACTIONS = [
-    { id: 'idle', name: '站著等', kind: 'idle', secs: 3, todo: true, note: '現在站著完全不動' },
+    { id: 'idle', name: '站著等', kind: 'idle', secs: 3 },
     { id: 'step', name: '換位移動', kind: 'step', secs: 2.8, span: 2.8 },
     { id: 'fh', name: '正手拉', kind: 'hit', x: 0.2, ball: MID, mix: { loop: 1 }, diff: { attack: 1 } },
     { id: 'bh', name: '反手拉', kind: 'hit', x: -0.55, ball: MID, mix: { loop: 1 }, diff: { attack: 1 } },
@@ -29,8 +29,8 @@
     { id: 'chop', name: '下旋', kind: 'hit', x: 0.2, ball: MID, mix: { chop: 1 }, diff: { spin: 1 }, note: '現在身體跟正手拉一樣，只有拍子從上往下切' },
     { id: 'block', name: '擋球', kind: 'hit', x: 0.1, ball: FAST, force: true, note: '現在身體跟正手拉一樣，只是收拍很短', noteR: '現在身體跟正手拉一樣，只是收拍很短。R-11 比賽中不會擋球，連線對手才會' },
     { id: 'serve', name: '發球', kind: 'serve', secs: 3.6, note: '球有拋，但手一直跟著球，看起來沒拋；揮拍跟正手拉一樣' },
-    { id: 'win', name: '得分', kind: 'point', win: true, secs: 4.8, span: 2.5, todo: true, note: '現在沒有任何反應', noteR: '現在只有表情會變，身體不動' },
-    { id: 'lose', name: '失分', kind: 'point', win: false, secs: 4.8, todo: true, note: '現在沒有任何反應', noteR: '現在只有表情會變，身體不動' },
+    { id: 'win', name: '得分', kind: 'point', win: true, secs: 4.8, span: 2.5, todo: true, note: '現在只有待機的晃動，沒有反應', noteR: '現在只有表情會變，身體只有待機的晃動' },
+    { id: 'lose', name: '失分', kind: 'point', win: false, secs: 4.8, todo: true, note: '現在只有待機的晃動，沒有反應', noteR: '現在只有表情會變，身體只有待機的晃動' },
     { id: 'rally', name: '對打', kind: 'rally', span: 2.8 },
   ];
   const SMASH = ACTIONS.find((a) => a.id === 'smash'); // 得分、失分都是一記扣殺，對面接不到

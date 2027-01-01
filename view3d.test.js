@@ -396,9 +396,9 @@ console.log('\n動作檢視');
         ok(good && same, `${name[who]}的${act(id).name}：每一輪都打出一顆${WANT[id][1] === 'fh' ? '正手' : '反手'}的 ${WANT[id][0]}，時間都一樣${good && same ? `（${last} 輪）` : '：' + JSON.stringify(full.slice(0, 4)) + ` 每輪起點差 ${(jump * 100).toFixed(1)} 公分`}`);
       } else if (id === 'win' || id === 'lose') {
         const win = id === 'win' ? who : who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === win && h[1].kind === 'point' && h[1].who === win && h[1].type === 'miss'; });
-        const after = R.poses.filter((q) => q.loop === 2 && q.since >= 0.75 && q.since <= 1.5), far = after.length ? still(after) : 9;
+        const after = R.poses.filter((q) => q.loop === 2 && q.since >= 0.75 && q.since <= 1.5), far = after.length ? still(after) : 9; // 待機本來就會動 4、5 公分，真的有演出才會超過 10 公分
         ok(good && same && after.length > 40, `${name[who]}的${act(id).name}：真的打到得分，之後至少再看 1.5 秒${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
-        ok(!!act(id).todo === far < 0.03, `${name[who]}的${act(id).name}：得分 0.75 秒後全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
+        ok(!!act(id).todo === far < 0.1, `${name[who]}的${act(id).name}：得分 0.75 秒後全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
       } else if (id === 'step') {
         ok(!full.length && loops.length >= 2 && jump < 0.005 && Math.max(...R.x) - Math.min(...R.x) > 0.55 && !act(id).todo, `${name[who]}的${act(id).name}：沒有球，身體左右跑 ${(Math.max(...R.x) - Math.min(...R.x)).toFixed(2)} 公尺`);
       } else {
@@ -410,6 +410,65 @@ console.log('\n動作檢視');
   const two = ['p', 'p'].map((w) => play('rally', w, 25).seen.map((e) => [e.kind, e.who, e.type, e.t].join()));
   ok(two[0].filter((k) => /^hit,p/.test(k)).length > 5 && two[0].filter((k) => /^hit,r/.test(k)).length > 5 && two[0].some((k) => /^point/.test(k)) && two[0].join('|') === two[1].join('|'), `對打：兩邊都有來有往，重跑一次完全一樣（${two[0].length} 件事）`);
   E.setRng(Math.random);
+})();
+// ---------------- 7. 活人的樣子：待機、墊步、腳步、還原、視線 ----------------
+// 數字的標準來自真的比賽影片（index.html 的 LIFE 上面有寫出處）
+console.log('\n待機、墊步、腳步');
+(() => {
+  const E = require('./engine.js'), BOT = require('./bot.js'), MO = require('./tools/motion.js'), DT = 1 / 60, names = { p: '玩家', r: 'R-11' };
+  const src = (html.match(/ {2}const v3 = [\s\S]*? {2}function playerPose\(p, now\) \{[\s\S]*?\n {2}\}\n/) || [])[0];
+  if (!src) { ok(false, 'index.html 有 playerPose()'); return; }
+  const clampTo = (v, a, b) => (v < a ? a : v > b ? b : v), cm = (v) => (v * 100).toFixed(1), at = (q) => [q.x, q.y, q.z], mid = (K) => [0, 1, 2].map((i) => (at(K.shL)[i] + at(K.shR)[i]) / 2);
+  // 一場比賽，兩個人每一格都擺姿勢。calm：減少動態效果；flat：R-11 用 2D 的立繪；patch：改一段程式再跑（拿來比較）
+  const stage = (g, o = {}) => {
+    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
+    const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [] };
+    S.pose = (dt) => { // 引擎走完一格之後叫
+      S.t += dt; S.hits = g.events.filter((e) => e.kind === 'hit'); S.points = g.events.filter((e) => e.kind === 'point'); g.events.length = 0;
+      for (const e of S.hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
+      Object.assign(rig, { x: g.robot.x, y: g.robot.y, z: g.robot.z, swing: g.robot.swing }); E.updateBody(rig, dt);
+      S.p = P.playerPose(g.pad, S.t * 1000); S.r = P.playerPose(rig, S.t * 1000);
+      return S;
+    };
+    return S;
+  };
+  const swings = (a) => { let n = 0, way = 0, top = a[0]; for (const v of a) { if (way >= 0 && v < top - 0.0008) { if (way) n++; way = -1; top = v; } else if (way <= 0 && v > top + 0.0008) { if (way) n++; way = 1; top = v; } else if (way >= 0 ? v > top : v < top) top = v; } return n; }; // 換了幾次方向（不到 0.8 公釐的不算）
+  const corr = (a, b) => { const m = (x) => x.reduce((p, v) => p + v, 0) / x.length, ma = m(a), mb = m(b); let ab = 0, aa = 0, bb = 0; a.forEach((v, i) => { ab += (v - ma) * (b[i] - mb); aa += (v - ma) ** 2; bb += (b[i] - mb) ** 2; }); return ab / Math.sqrt(aa * bb || 1); };
+
+  // ---- 1. 待機：站著等球時，呼吸、重心左右移、膝蓋微彈 ----
+  {
+    const wait = (first, o) => { // first 拿著球一直不發球，兩個人都站著等
+      const g = E.createGame('normal', { first, rng: rand(4) }), S = stage(g, o), out = { p: [], r: [] }; g.timer = 1e9;
+      for (let i = 0; i < 60 * 14; i++) { E.update(g, DT); S.pose(DT); if (i >= 120) for (const w of ['p', 'r']) out[w].push(S[w]); }
+      return out;
+    };
+    const move = (A) => { // 每 0.15 秒看一次：相鄰兩次骨盆或肩膀動了多少
+      const d = []; for (let i = 9; i < A.length; i += 9) d.push(Math.max(dist(at(A[i].hip), at(A[i - 9].hip)), dist(mid(A[i]), mid(A[i - 9]))));
+      return { min: Math.min(...d), avg: d.reduce((a, b) => a + b, 0) / d.length };
+    };
+    const most = (A, f) => { let far = 0; for (const K of A) far = Math.max(far, dist(f(K), f(A[0]))); return far; };
+    for (const [o, tag] of [[{}, '3D'], [{ flat: true }, '2D']]) {
+      const A = wait('r', o), B = wait('p', o);
+      for (const [w, W] of [['p', A], ['r', A], ['p', B], ['r', B]]) {
+        if (w === 'p' && o.flat) continue;
+        const K = W[w], m = move(K), secs = K.length * DT, turns = ['x', 'y', 'z'].map((k) => swings(K.map((q) => q.hip[k])) / secs), jerk = Math.max(...K.slice(1).map((q, i) => dist(at(q.hip), at(K[i].hip)))) / DT;
+        const who = `${names[w]}（${tag}，${W === A === (w === 'r') ? '拿著球' : '等對方發球'}）`;
+        ok(m.min > 0.002 && m.avg > 0.007, `${who}站著等：每 0.15 秒身體平均動 ${cm(m.avg)} 公分（最少 ${cm(m.min)}），看得出是活的`);
+        ok(Math.max(...turns) < 4.2 && jerk < 0.3, `${who}不像在發抖：每秒換方向最多 ${Math.max(...turns).toFixed(1)} 次，最快每秒 ${cm(jerk)} 公分`);
+        ok(most(K, (q) => at(q.blade)) < 0.0005 && most(K, (q) => at(q.ankL)) + most(K, (q) => at(q.ankR)) < 0.0005, `${who}待機只動身體：球拍動 ${cm(most(K, (q) => at(q.blade)))}、腳動 ${cm(most(K, (q) => at(q.ankL)) + most(K, (q) => at(q.ankR)))} 公分`);
+      }
+      const sync = ['x', 'y'].map((k) => Math.abs(corr(A.p.map((q) => q.hip[k]), A.r.map((q) => q.hip[k]))));
+      ok(Math.max(...sync) < 0.5, `${tag}：兩個人的節奏錯開（左右、上下的相關 ${sync.map((v) => v.toFixed(2)).join('、')}，1 是一模一樣）`);
+      const C = wait('r', Object.assign({ calm: true }, o));
+      ok(['p', 'r'].every((w) => most(C[w], (q) => at(q.hip)) < 1e-6 && most(C[w], mid) < 1e-6), `${tag}：「減少動態效果」時不動`);
+    }
+    for (const w of ['p', 'r']) for (const id of ['win', 'lose']) { // 得分、失分後 1.5 秒
+      const m = MO.create(id, w), g = m.game, S = stage(g), K = [];
+      for (let i = 0; i < 60 * 12; i++) { m.step(DT); E.update(g, DT); S.pose(DT); m.look(null); if (m.loop === 1 && m.since !== null && m.since >= 0 && K.length < 91) K.push(S[w]); }
+      const v = move(K);
+      ok(K.length === 91 && v.min > 0.002, `${names[w]}${id === 'win' ? '得分' : '失分'}後 1.5 秒拍 10 格，每一格都跟前一格不一樣（最少動 ${cm(v.min)} 公分）`);
+    }
+  }
 })();
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);
