@@ -24,12 +24,15 @@ const tags = [...html.matchAll(re)];
 const reModels = /const MODELS = \{([^}]*)\};/;
 const wantModels = ['base', ...require('./skins.js').list.map((s) => s.id)];
 const fileOf = (id) => `models/${id}.js`;
+// 動作檢視（開發工具）：網址有 ?motion 才下載，版本號寫在 index.html 的 MOTION
+const TOOL = 'tools/motion.js', reTool = /const MOTION = '([0-9a-f]*)';/;
 
 if (process.argv.includes('--fix')) {
   html = html.replace(re, (m, file) => `<script src="${file}?v=${hashOf(file)}"></script>`);
   html = html.replace(reModels, () => `const MODELS = { ${wantModels.filter((id) => fs.existsSync(path.join(__dirname, fileOf(id)))).map((id) => `${id}: '${hashOf(fileOf(id))}'`).join(', ')} };`);
+  html = html.replace(reTool, () => `const MOTION = '${hashOf(TOOL)}';`);
   fs.writeFileSync(htmlPath, html);
-  console.log('已更新 index.html 的版本號：' + tags.map((t) => `${t[1]}?v=${hashOf(t[1])}`).join('、') + '，還有 3D 模型');
+  console.log('已更新 index.html 的版本號：' + tags.map((t) => `${t[1]}?v=${hashOf(t[1])}`).join('、') + '，還有 3D 模型和動作檢視');
   process.exit(0);
 }
 
@@ -49,6 +52,16 @@ for (const id of wantModels) {
 }
 const extra = fs.readdirSync(path.join(__dirname, 'models')).filter((f) => f.endsWith('.js') && !wantModels.includes(f.slice(0, -3)));
 ok(!extra.length && Object.keys(listed).length === wantModels.length, extra.length ? `models/ 裡有沒用到的檔案：${extra.join('、')}` : '每個造型都有模型，沒有多出來的檔案');
+
+console.log('\n動作檢視（開發工具）');
+{
+  const text = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8'), have = (html.match(reTool) || [])[1], want = hashOf(TOOL);
+  ok(have === want, `${TOOL} 的版本號和內容一致（${have || '沒有 MOTION'}${have === want ? '' : `，應該是 ${want}；執行 node cache.test.js --fix`}）`);
+  const load = (html.match(/ {2}function openMotion\(\) \{[\s\S]*?\n {2}\}\n/) || [''])[0], rest = html.replace(load, '').split('\n').filter((l) => !/^\s*(\/\/|const MOTION)/.test(l)).join('\n');
+  ok(load.includes('`tools/motion.js?v=${MOTION}`') && !/tools\//.test(rest.replace(/ \/\/ .*/g, '')) && /if \(motionAsk\) openMotion\(\);/.test(rest) && /motionAsk = demo && q\.has\('motion'\)/.test(rest), '一般玩家不會下載：網址有 ?motion 才載入');
+  ok(!/tools|playwright|pillow/i.test(text('package.json')), '開發工具不在 package.json 裡');
+  ok(/^refs\/$/m.test(text('.gitignore')), 'refs/（拍出來的圖）不上傳');
+}
 
 // 新版本提醒：把 index.html 裡那一段拿出來，用假的時鐘、網路和畫面跑
 async function newVersion() {

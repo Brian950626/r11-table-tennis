@@ -8,3 +8,7 @@ models/.cache/
 # 每個人自己的 Claude Code 設定，不上傳
 .claude/settings.local.json
 CLAUDE.local.md
+
+# 拍出來的連續動作圖、畫面截圖和參考圖（tools/filmstrip.py）
+refs/
+tools/__pycache__/

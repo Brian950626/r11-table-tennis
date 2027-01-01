@@ -653,7 +653,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       quad(); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND);
     }
 
-    // S：{ cam（index.html 的鏡頭）, people: [...], me（最後畫、會看穿的人在 people 裡的編號）, ball, lines(part, ribbon, eye), sway 網子晃多少, top 俯視 }
+    // S：{ cam（index.html 的鏡頭）, people: [...], me（最後畫、會看穿的人在 people 裡的編號）, ball, lines(part, ribbon, eye), sway 網子晃多少, top 俯視, bare 只畫人和球（動作檢視）, bg 這時的底色 }
     function draw(S) {
       if (lost || gl.isContextLost()) return false;
       const c = S.cam; W = c.W; H = c.H;
@@ -664,7 +664,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.back); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, T.floor);
       gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
       shadowPass(S);
-      gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0.012, 0.03, 0.045, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(...(S.bg || [0.012, 0.03, 0.045]), 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const people = S.people || [], meP = S.me === undefined ? null : people[S.me];
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
       if (!S.bare) { if (!S.top) { use(P.back); quad(); } gl.enable(gl.DEPTH_TEST); const sh = S.ball && S.ball.shade; plane(0, [-14, S.top ? -6 : BACKZ, 14, S.top ? 6 : c.z - 0.25], sh); plane(1, [-HX, -HZ, HX, HZ], sh); }
