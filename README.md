@@ -105,7 +105,7 @@ npm test
 
 要拍成圖：`python tools/filmstrip.py fh`，每 33 毫秒一格，圖存在 `refs/shots/`。要先裝的東西（Python、Playwright、Pillow）和其他用法寫在 `tools/filmstrip.py` 最上面。`refs/` 不會上傳。
 
-動作參考真人：擊球照桌球動作分析論文，站著等、墊步、跨步和看球量自公開的比賽影片 [OpenTTGames](https://lab.osai.ai/)（OSAI，CC BY-NC-SA 4.0）。數字在 `MOTION.md`，論文的出處寫在 `index.html` 的 `STROKE` 上面。
+動作參考真人：擊球照桌球動作分析論文，正手收拍、站著等、墊步、跨步和看球量自公開的比賽影片 [OpenTTGames](https://lab.osai.ai/)（OSAI，CC BY-NC-SA 4.0）。數字在 `MOTION.md`，論文的出處寫在 `index.html` 的 `STROKE` 上面。
 
 ## 新增造型
 
