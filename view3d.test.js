@@ -648,6 +648,61 @@ console.log('\n待機、墊步、腳步');
     }, l = eyes(-1.2), r = eyes(1.2);
     ok(l.flat < -1 && l.deep < -0.5 && r.flat > 1 && r.deep > 0.5, `R-11 的眼睛往球那邊轉：球在畫面左邊時往左 ${(-l.flat).toFixed(1)}（3D ${(-l.deep).toFixed(1)}）公分，在右邊時往右 ${r.flat.toFixed(1)}（3D ${r.deep.toFixed(1)}）公分`);
   }
+  // ---- 6. 正手收拍：手肘彎著、手收在胸口前面（量比賽影片 63 球，範圍是中間一半的人），拍面往下蓋、不會翻來翻去 ----
+  {
+    const REAL = { 0.15: { front: [12, 33], low: [13, 40] }, 0.27: { front: [7, 30], low: [17, 44] } }; // 擊球後幾秒（收拍到底那一段）：手在右肩前面、比耳朵低幾公分
+    const BEND = [49, 130]; // 手肘彎幾度：從側面看，模型算出來是 49～90，用手臂長度推是 107～130
+    const bendOf = (K) => { const u = [0, 1, 2].map((i) => at(K.shR)[i] - at(K.elR)[i]), v = [0, 1, 2].map((i) => at(K.handR)[i] - at(K.elR)[i]); return 180 - Math.acos(u.reduce((t, x, i) => t + x * v[i], 0) / Math.hypot(...u) / Math.hypot(...v)) * 180 / Math.PI; };
+    const med = (a) => a.sort((x, y) => x - y)[a.length >> 1], R = {}, turn = { p: 0, r: 0 }, cover = { p: [], r: [] };
+    for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
+      const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.05, chop: 0.05, loop: 0.4, far: 0.15 } }), S = stage(g), last = { p: null, r: null };
+      for (let i = 0; i < 60 * 50 && g.phase !== 'over'; i++) {
+        if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+        bot.step(g, DT); E.update(g, DT); S.pose(DT);
+        for (const w of ['p', 'r']) {
+          const K = S[w], s0 = w === 'p' ? 1 : -1, hit = S.hits.find((e) => e.who === w), f = at(K.dirs.face);
+          if (hit) last[w] = K.fh && (hit.type === 'drive' || hit.type === 'loop') ? { i, f } : null;
+          const a = last[w]; if (!a || i - a.i > 30) continue;
+          turn[w] = Math.max(turn[w], Math.acos(Math.min(1, f.reduce((t, x, j) => t + x * a.f[j], 0))) * 180 / Math.PI); a.f = f;
+          if (i - a.i === 12) cover[w].push(f[1]);
+          for (const t of [0.15, 0.27]) if (i - a.i === Math.round(t * 60)) (R[w + t] = R[w + t] || []).push([-s0 * (K.handR.z - K.shR.z) * 100, (K.head.y - 0.01 - K.handR.y) * 100, bendOf(K)]);
+        }
+      }
+    }
+    for (const w of ['p', 'r']) {
+      const m = [0.15, 0.27].map((t) => [t, [0, 1, 2].map((j) => med((R[w + t] || [[NaN, NaN, NaN]]).map((x) => x[j])))]), inside = (v, r) => v >= r[0] && v <= r[1];
+      ok(cover[w].length > 25 && m.every(([t, v]) => inside(v[0], REAL[t].front) && inside(v[1], REAL[t].low) && inside(v[2], BEND)), `${names[w]}正手拉收拍像真人（${cover[w].length} 球）：${m.map(([t, v]) => `${t} 秒後手在肩膀前面 ${v[0].toFixed(0)} 公分（${REAL[t].front.join('～')}）、比耳朵低 ${v[1].toFixed(0)}（${REAL[t].low.join('～')}）、手肘彎 ${v[2].toFixed(0)} 度`).join('；')}`);
+      ok(turn[w] < 30 && inside(-Math.asin(med(cover[w])) * 180 / Math.PI, [35, 65]), `${names[w]}收拍時拍面往前下方蓋（朝下 ${(-Math.asin(med(cover[w])) * 180 / Math.PI).toFixed(0)} 度），順順地轉過去（一格最多轉 ${turn[w].toFixed(0)} 度）`);
+    }
+    // 2D 的球拍只畫看得到的那一面：打完到還原，紅黑面不能閃來閃去（每一種球都一樣）
+    const src3 = (html.match(/(?: {2}const bladeSide = .*\n)? {2}function drawBlade\([\s\S]*?\n {2}\}\n/) || [])[0];
+    const blade2 = src3 && new Function('ctx', 'proj', 'cam', 'PL', 'vlerp', 'vnorm', 'vsub', 'vdot', src3 + '\nreturn drawBlade;');
+    for (const w of ['p', 'r']) {
+      const flips = []; let n = 0;
+      for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
+        const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }), dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z, unit = (a) => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+        const cam = { x: 0, y: 2.5, z: 5.05 }, ctx = { beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, ellipse() {}, fill() { ctx.red = ctx.fillStyle === 'red'; } };
+        const draw = blade2 && blade2(ctx, (x, y, z) => ({ x: x * 300 / (cam.z - z), y: -y * 300 / (cam.z - z), s: 300 / (cam.z - z) }), cam, { red: 'red', black: 'black' }, (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k }), unit, sub, dot);
+        const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.1, chop: 0.1, loop: 0.3, far: 0.15 } }), S = stage(g, { flat: true }); let last = null;
+        for (let i = 0; draw && i < 60 * 50 && g.phase !== 'over'; i++) {
+          if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+          bot.step(g, DT); E.update(g, DT); S.pose(DT);
+          const K = S[w]; draw(K, K.handR, w === 'p');
+          if (S.hits.find((e) => e.who === w)) { last = { i, fh: K.fh, red: ctx.red, flips: 0 }; n++; flips.push(last); }
+          else if (last && i - last.i < 30 && K.fh === last.fh) { if (ctx.red !== last.red) { last.flips++; last.red = ctx.red; } } else last = null;
+        }
+      }
+      const many = flips.filter((x) => x.flips > 0).length;
+      ok(n > 40 && many <= n * 0.05, `2D：${names[w]}打完到還原，球拍的紅黑面不會閃來閃去（${n} 球裡 ${many} 球換過面）`);
+    }
+    // 擋球、發球還是手往前送，不能跟著拉球收；扣殺跟拉球一樣，手肘彎著。哪一種都不能讓拍子掉下去
+    for (const w of ['p', 'r']) for (const [id, name, least] of [['block', '擋球', 0.05], ['serve', '發球', 0.1], ['smash', '扣殺', 0.1]]) {
+      const m = MO.create(id, w), g = m.game, S = stage(g); let low = 9, arm = 180;
+      for (let i = 0; i < 60 * 8; i++) { m.step(DT); E.update(g, DT); if (m.type) for (const e of g.events) if (e.kind === 'hit' && e.who === w) e.type = m.type; S.pose(DT); m.look(null); if (m.loop !== 1 || m.since === null) continue; if (m.since < 0.4) low = Math.min(low, S[w].blade.y); if (m.since > 0.14 && m.since < 0.28) arm = Math.min(arm, bendOf(S[w])); }
+      ok(low > least, `${names[w]}${name}收拍時拍子不會掉下去（最低在桌面上 ${cm(low)} 公分）`);
+      if (id === 'smash') ok(arm >= BEND[0], `${names[w]}扣殺收拍時手肘彎著，不是整隻手往前推直（手肘至少彎 ${arm.toFixed(0)} 度，真人 ${BEND.join('～')}）`);
+    }
+  }
 })();
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
 process.exit(fails ? 1 : 0);
