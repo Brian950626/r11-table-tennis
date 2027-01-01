@@ -103,6 +103,9 @@ def make(name):
         people.socks(P, P.names['sock'])
         people.shoes(P, P.names['shoe'], P.names['sole'], 1.06 if name == 'boy' else 1.0)
         shapes.occlusion(P.parts, 0.16, 36)
+        fist = people.hand_fist(P.names['skin'])  # 跟張開的手疊在一起，明暗要分開算
+        shapes.occlusion([fist], 0.16, 36)
+        P.add(fist)
         out = pack(P.parts)
     elif name in cast.CAST:
         P = cast.CAST[name]()

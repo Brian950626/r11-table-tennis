@@ -13,6 +13,7 @@ const path = require('path');
 const zlib = require('zlib');
 const V = require('./view3d.js');
 const SK = require('./skins.js');
+const CH = require('./cheer.js');
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? '  通過  ' : '  失敗  ') + msg); if (!cond) fails++; };
 const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
@@ -40,7 +41,7 @@ function check(name, m, colors, chains) {
   if (colors.some((c) => !/^#[0-9a-f]{3,6}$/i.test(c[0]) || !/^#[0-9a-f]{3,6}$/i.test(c[1]) || !Number.isInteger(c[2]))) bad.push('顏色寫錯');
   if (bones > V.MAX_BONES) bad.push(`骨頭 ${bones} 根，超過 ${V.MAX_BONES}`);
   for (let i = 0; i < m.n; i++) {
-    let w = 0; for (let k = 0; k < 4; k++) { w += m.wt[i * 4 + k]; if (m.wt[i * 4 + k] && m.bone[i * 4 + k] >= bones) { bad.push('跟著不存在的骨頭'); i = m.n; break; } }
+    let w = 0; for (let k = 0; k < 4; k++) { w += m.wt[i * 4 + k]; if (m.wt[i * 4 + k] && m.bone[i * 4 + k] >= bones && m.bone[i * 4 + k] !== V.FISTL) { bad.push('跟著不存在的骨頭'); i = m.n; break; } }
     if (i < m.n && w !== 255) { bad.push('骨頭的權重加起來不是 1'); break; }
   }
   if (!m.min.concat(m.size).every(Number.isFinite)) bad.push('大小不是數字');
@@ -177,8 +178,8 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
   ok(src, 'index.html 有 strokeFK() 和 playerPose()');
   if (src) {
     const E = require('./engine.js'), BOT = require('./bot.js'), { HX, HZ, FLOOR } = E;
-    const load = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', src + '\nreturn { playerPose, strokeFK, STROKE, SEG, FOLLOW, lastStroke };');
-    const poses = (game) => load(E, game, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ);
+    const load = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', src + '\nreturn { playerPose, strokeFK, STROKE, SEG, FOLLOW, lastStroke };');
+    const poses = (game, cheer) => load(E, game, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ, cheer || null);
     const { strokeFK, STROKE, SEG } = poses(null), JOINTS = Object.keys(SEG);
     for (const [hand, name] of [['fh', '正手'], ['bh', '反手']]) {
       let worst = 0, where = '';
@@ -193,13 +194,13 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
       ok(worst < 1.6, `${name}揮拍時拍子一路順順地動，不會突然跳開（最快的一步是前後的 ${worst.toFixed(1)} 倍${worst < 1.6 ? '' : '，在' + where}）`);
     }
     // 真的打幾局，每一格都擺姿勢：球漏過去往下掉、往下收拍的時候，球拍也不能沉進球桌裡
-    const low = { p: 9, r: 9 }, off = []; let frames = 0;
+    const low = { p: 9, r: 9 }, off = [], skins = Object.keys(CH.SHOWS).filter((k) => k !== 'player'); let frames = 0, shows = 0; // 每一分換一個造型演
     for (const [seed, diff, mix] of [[3, 'normal', { smash: 0.15, chop: 0.3, loop: 0.3 }], [8, 'hard', { smash: 0.1, chop: 0.1, loop: 0.4, far: 0.5 }], [21, 'expert', { smash: 0.3, chop: 0.2, loop: 0.2 }]]) {
-      const g = E.createGame(diff, { rng: rand(seed + 1) }), bot = BOT.create({ rng: rand(seed), mix }), P = poses(g), r11 = { x: 0, y: 0.2, z: -E.PAD.restZ, swing: 0, body: { x: 0, z: -E.PAD.restZ - E.BODY.back, vx: 0, vz: 0, hand: 'fh', s: -1 } };
+      const g = E.createGame(diff, { rng: rand(seed + 1) }), bot = BOT.create({ rng: rand(seed), mix }), cheer = CH.create(), P = poses(g, cheer), r11 = { x: 0, y: 0.2, z: -E.PAD.restZ, swing: 0, body: { x: 0, z: -E.PAD.restZ - E.BODY.back, vx: 0, vz: 0, hand: 'fh', s: -1 } };
       for (let i = 0; i < 60 * 100 && g.phase !== 'over'; i++) {
         bot.step(g, 1 / 60); E.update(g, 1 / 60); frames++;
-        const hits = g.events.filter((e) => e.kind === 'hit'); g.events.length = 0;
-        for (const e of hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
+        const hits = g.events.filter((e) => e.kind === 'hit'); for (const e of g.events) if (e.kind === 'point') cheer.point(e, { p: 'player', r: skins[shows++ % skins.length] });
+        g.events.length = 0; for (const e of hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
         Object.assign(r11, { x: g.robot.x, y: g.robot.y, z: g.robot.z, swing: g.robot.swing }); E.updateBody(r11, 1 / 60);
         for (const [who, p] of [['p', g.pad], ['r', r11]]) {
           const b = P.playerPose(p, i * 1000 / 60).blade;
@@ -209,7 +210,7 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
       }
     }
     off.sort((a, b) => a - b);
-    ok(low.p > 0 && low.r > 0, `打了 ${(frames / 60).toFixed(0)} 秒，球拍伸在球桌上方時一直在桌面上面（拍面中心最低：玩家 ${(low.p * 100).toFixed(1)}、R-11 ${(low.r * 100).toFixed(1)} 公分）`);
+    ok(low.p > 0 && low.r > 0, `打了 ${(frames / 60).toFixed(0)} 秒、演了 ${shows} 次得分和失分，球拍伸在球桌上方時一直在桌面上面（拍面中心最低：玩家 ${(low.p * 100).toFixed(1)}、R-11 ${(low.r * 100).toFixed(1)} 公分）`);
     ok(off.length > 60 && off[off.length >> 1] < 0.02 && off[Math.floor(off.length * 0.95)] < 0.12, `擊球那一刻，畫面上的球拍就在引擎裡球拍的位置（${off.length} 次，一般差 ${(off[off.length >> 1] * 100).toFixed(1)} 公分）`);
 
     // 看得到自己的球拍：鏡頭（2D 和 3D 共用）要讓整支球拍一直在畫面裡。手機直拿時畫面窄，退到最後面的角落、很快地拉過去都要看得到
@@ -296,7 +297,7 @@ ok(scaled < 0.06, `手腳和身體沒有被拉長或壓扁（最多 ${(scaled * 
         const ratio = (x, y) => (Math.max(lum(x), lum(y)) + 0.05) / (Math.min(lum(x), lum(y)) + 0.05), hex = (c) => /^#[0-9a-f]{6}$/i.test(c);
         const g = E.createGame('hard', { rng: rand(6) }), bot = BOT.create({ rng: rand(12), mix: { smash: 0.1, chop: 0.1, loop: 0.35, far: 0.7 } }), C = lens(g, 740, 340); // 手機橫拿：球拍畫得最小
         let ops = [], path = ''; const c = new Proxy({}, { get: (o, k) => (k in o ? o[k] : k === 'fill' || k === 'stroke' ? () => ops.push({ k, path, color: o[k + 'Style'], w: o.lineWidth }) : k === 'beginPath' ? () => { path = ''; } : k === 'ellipse' ? () => { path = 'ellipse'; } : none) });
-        const draw = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'ctx', 'cam', 'proj', 'PL', src2 + '\nreturn drawPlayer;')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ, c, C.cam, C.proj, PL);
+        const draw = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', 'ctx', 'cam', 'proj', 'PL', src2 + '\nreturn drawPlayer;')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), FLOOR, HX, HZ, null, c, C.cam, C.proj, PL);
         for (let i = 0; i < 60 * 60 && g.phase !== 'over'; i++) {
           bot.step(g, 1 / 60); E.update(g, 1 / 60); g.events.length = 0; C.followCamera(1 / 60); ops = []; draw(g.pad, i * 1000 / 60);
           const el = ops.filter((o) => o.path === 'ellipse'), k = el.map((o) => o.k).lastIndexOf('fill'), face = el[k].color, rim = el.slice(k + 1).filter((o) => o.k === 'stroke').pop() || { color: '', w: 0 }; // 最後畫的橢圓就是拍面，邊框畫在它上面
@@ -364,42 +365,43 @@ console.log('\n動作檢視');
 (() => {
   const E = require('./engine.js'), DT = 0.0165; let MO;
   try { MO = require('./tools/motion.js'); } catch (e) { ok(false, '讀得到 tools/motion.js（' + e.message.split('\n')[0] + '）'); return; }
-  const IDS = ['idle', 'step', 'fh', 'bh', 'smash', 'chop', 'block', 'serve', 'win', 'lose'], name = { p: '玩家', r: 'R-11' };
+  const IDS = ['idle', 'step', 'fh', 'bh', 'smash', 'chop', 'block', 'serve', 'win', 'lose'], SHOW = ['win', 'great', 'game', 'lose', 'pity', 'lost'], name = { p: '玩家', r: 'R-11' };
   const act = (id) => MO.ACTIONS.find((a) => a.id === id) || {};
   ok(IDS.every((id) => act(id).name), `任務書列的 ${IDS.length} 個動作都有`);
   // 照網頁的順序跑：工具出手 → 引擎 → 姿勢。姿勢用 index.html 的 playerPose()
   const src = (html.match(/ {2}const v3 = [\s\S]*? {2}function playerPose\(p, now\) \{[\s\S]*?\n {2}\}\n/) || [])[0];
   const play = (id, who, secs) => {
-    const m = MO.create(id, who), g = m.game, rig = { x: 0, y: 0.2, z: g.robot.z, swing: 0, body: null }, out = { m, seen: [], starts: [], poses: [], x: [] };
-    const { playerPose, lastStroke } = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', src + '\nreturn { playerPose, lastStroke };')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), E.FLOOR, E.HX, E.HZ);
+    const m = MO.create(id, who), g = m.game, rig = { x: 0, y: 0.2, z: g.robot.z, swing: 0, body: null }, cheer = CH.create(), out = { m, seen: [], starts: [], poses: [], x: [] };
+    const { playerPose, lastStroke } = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', src + '\nreturn { playerPose, lastStroke };')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), E.FLOOR, E.HX, E.HZ, cheer);
     for (let i = 1; i * DT < secs; i++) {
       const loop = m.loop; m.step(DT); E.update(g, DT); rig.x = g.robot.x; rig.y = g.robot.y; rig.z = g.robot.z; rig.swing = g.robot.swing; E.updateBody(rig, DT);
       const me = who === 'p' ? g.pad : rig; if (m.loop !== loop) out.starts.push([me.x, me.z, me.body.x, me.body.z]);
       for (const e of g.events) {
         if (e.kind === 'hit') lastStroke[e.who] = e.type;
-        if (e.kind === 'hit' || e.kind === 'point') out.seen.push({ kind: e.kind, who: e.who || e.winner, type: e.type || e.reason, hand: e.who === 'r' ? rig.body.hand : g.pad.body.hand, loop: m.loop, t: Math.round(m.t * 1e4) });
+        if (e.kind === 'point') cheer.point(e, { p: 'player', r: 'classic' }); // 跟 index.html 的 onPoint() 一樣
+        if (e.kind === 'hit' || e.kind === 'point') out.seen.push({ show: e.kind === 'point' ? cheer.get(who).kind : '', kind: e.kind, who: e.who || e.winner, type: e.type || e.reason, hand: e.who === 'r' ? rig.body.hand : g.pad.body.hand, loop: m.loop, t: Math.round(m.t * 1e4) });
       }
       g.events.length = 0; m.look(lastStroke);
-      const K = playerPose(me, i * DT * 1000); out.x.push(me.body.x); out.poses.push({ loop: m.loop, t: m.t, since: m.since, K: ['hip', 'head', 'shL', 'shR', 'elL', 'elR', 'handL', 'handR', 'kneeL', 'kneeR', 'ankL', 'ankR'].map((k) => [K[k].x, K[k].y, K[k].z]) });
+      const K = playerPose(me, i * DT * 1000); out.x.push(me.body.x); out.poses.push({ loop: m.loop, t: m.t, since: m.since, at: [me.body.x, me.body.z], K: ['hip', 'head', 'shL', 'shR', 'elL', 'elR', 'handL', 'handR', 'kneeL', 'kneeR', 'ankL', 'ankR'].map((k) => [K[k].x, K[k].y, K[k].z]) });
     }
     return out;
   };
   const still = (P) => { let far = 0; for (const k of P[0].K.keys()) for (const q of P) far = Math.max(far, dist(q.K[k], P[0].K[k])); return far; }; // 每個關節最多動了幾公尺
   const WANT = { fh: ['loop', 'fh'], bh: ['loop', 'bh'], smash: ['smash', 'fh'], chop: ['chop', 'fh'], block: ['block', 'fh'], serve: ['serve', 'fh'] };
   for (const who of ['p', 'r']) {
-    for (const id of [...IDS, 'hop']) {
-      if (!act(id).name) { if (id === 'hop') ok(false, '有「分腿墊步」這個動作'); continue; }
-      const R = play(id, who, 16), last = R.m.loop, full = R.seen.filter((e) => e.loop >= 1 && e.loop < last), per = (n) => full.filter((e) => e.loop === n), loops = [...Array(Math.max(0, last - 1)).keys()].map((i) => i + 1);
+    for (const id of [...new Set([...IDS, 'hop', ...SHOW])]) {
+      if (!act(id).name) { ok(false, `有「${id}」這個動作`); continue; }
+      const R = play(id, who, SHOW.includes(id) ? (/^(game|lost)$/.test(id) ? 24 : 16) : 16), last = R.m.loop, full = R.seen.filter((e) => e.loop >= 1 && e.loop < last), per = (n) => full.filter((e) => e.loop === n), loops = [...Array(Math.max(0, last - 1)).keys()].map((i) => i + 1);
       const jump = Math.max(0, ...R.starts.slice(1).map((a) => Math.hypot(...a.map((v, k) => v - R.starts[0][k])))); // 每一輪開始時，球拍和身體差多少（公尺）
       const same = loops.length >= 2 && loops.every((n) => JSON.stringify(per(n).map((e) => [e.t, e.type, e.hand])) === JSON.stringify(per(loops[0]).map((e) => [e.t, e.type, e.hand]))) && jump < 0.005;
       if (WANT[id]) {
         const good = loops.every((n) => { const h = per(n); return h.length === 1 && h[0].kind === 'hit' && h[0].who === who && (R.m.type || h[0].type) === WANT[id][0] && h[0].hand === WANT[id][1]; });
         ok(good && same, `${name[who]}的${act(id).name}：每一輪都打出一顆${WANT[id][1] === 'fh' ? '正手' : '反手'}的 ${WANT[id][0]}，時間都一樣${good && same ? `（${last} 輪）` : '：' + JSON.stringify(full.slice(0, 4)) + ` 每輪起點差 ${(jump * 100).toFixed(1)} 公分`}`);
-      } else if (id === 'win' || id === 'lose') {
-        const win = id === 'win' ? who : who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === win && h[1].kind === 'point' && h[1].who === win && h[1].type === 'miss'; });
-        const after = R.poses.filter((q) => q.loop === 2 && q.since >= 0.75 && q.since <= 1.5), far = after.length ? still(after) : 9; // 待機本來就會動 4、5 公分，真的有演出才會超過 10 公分
-        ok(good && same && after.length > 40, `${name[who]}的${act(id).name}：真的打到得分，之後至少再看 1.5 秒${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
-        ok(!!act(id).todo === far < 0.1, `${name[who]}的${act(id).name}：得分 0.75 秒後全身最多動 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
+      } else if (SHOW.includes(id)) {
+        const win = /^(win|great|game)$/.test(id) ? who : who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === win && h[1].kind === 'point' && h[1].who === win && h[1].type === 'miss' && h[1].show === id; });
+        const after = R.poses.filter((q) => q.loop === 1 && q.since >= 0.75 && q.since <= 1.5), ready = R.poses.filter((q) => q.loop === 1).slice(-20), far = after.length ? still([...ready, ...after].map((q) => ({ K: q.K.map(([x, y, z]) => [x - q.at[0], y, z - q.at[1]]) }))) : 9; // 跟這一輪最後（準備接下一球）比：待機本來就會動 4、5 公分，真的有演出才會超過 10 公分
+        ok(good && same && after.length > 40, `${name[who]}的${act(id).name}：真的打到得分、演的是這一種，之後至少再看 1.5 秒${good && same ? '' : '：' + JSON.stringify(full.slice(0, 4))}`);
+        ok(!!act(id).todo === far < 0.1, `${name[who]}的${act(id).name}：得分 0.75 秒後跟準備姿勢最多差 ${(far * 100).toFixed(1)} 公分，${act(id).todo ? '標「尚未製作」' : '已經做好，沒有標「尚未製作」'}`);
       } else if (id === 'hop') {
         const foe = who === 'p' ? 'r' : 'p', good = loops.every((n) => { const h = per(n); return h.length === 2 && h[0].kind === 'hit' && h[0].who === foe && h[1].kind === 'hit' && h[1].who === who; });
         const near = R.poses.filter((q) => q.loop === 2 && q.since !== null && q.since < 0.3), up = Math.max(...near.map((q) => Math.min(q.K[10][1], q.K[11][1]))) - Math.min(...near.map((q) => Math.min(q.K[10][1], q.K[11][1]))); // 兩隻腳都離地多高
@@ -425,12 +427,15 @@ console.log('\n待機、墊步、腳步');
   if (!src) { ok(false, 'index.html 有 playerPose()'); return; }
   const clampTo = (v, a, b) => (v < a ? a : v > b ? b : v), cm = (v) => (v * 100).toFixed(1), at = (q) => [q.x, q.y, q.z], mid = (K) => [0, 1, 2].map((i) => (at(K.shL)[i] + at(K.shR)[i]) / 2);
   // 一場比賽，兩個人每一格都擺姿勢。calm：減少動態效果；flat：R-11 用 2D 的立繪；patch：改一段程式再跑（拿來比較）
+  // show：得分、失分的演出也要演，R-11 是哪個造型（沒寫就不演，只看待機、腳步、視線）
   const stage = (g, o = {}) => {
-    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW, feetOf, GAZE: typeof GAZE === "undefined" ? null : GAZE };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
+    const cheer = o.show ? CH.create() : null;
+    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW, feetOf, GAZE: typeof GAZE === "undefined" ? null : GAZE };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ, cheer);
     const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [], GAZE: P.GAZE, feet: (w) => P.feetOf.get(w === 'p' ? g.pad : rig) };
     S.pose = (dt) => { // 引擎走完一格之後叫
       S.t += dt; S.hits = g.events.filter((e) => e.kind === 'hit'); S.points = g.events.filter((e) => e.kind === 'point'); g.events.length = 0;
       for (const e of S.hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
+      if (cheer) for (const e of S.points) cheer.point(e, { p: 'player', r: o.show });
       Object.assign(rig, { x: g.robot.x, y: g.robot.y, z: g.robot.z, swing: g.robot.swing }); E.updateBody(rig, dt);
       S.p = P.playerPose(g.pad, S.t * 1000); S.r = P.playerPose(rig, S.t * 1000);
       return S;
@@ -468,7 +473,7 @@ console.log('\n待機、墊步、腳步');
       ok(['p', 'r'].every((w) => most(C[w], (q) => at(q.hip)) < 1e-6 && most(C[w], mid) < 1e-6), `${tag}：「減少動態效果」時不動`);
     }
     for (const w of ['p', 'r']) for (const id of ['win', 'lose']) { // 得分、失分後 1.5 秒
-      const m = MO.create(id, w), g = m.game, S = stage(g), K = [];
+      const m = MO.create(id, w), g = m.game, S = stage(g, { show: 'classic' }), K = [];
       for (let i = 0; i < 60 * 12; i++) { m.step(DT); E.update(g, DT); S.pose(DT); m.look(null); if (m.loop === 1 && m.since !== null && m.since >= 0 && K.length < 91) K.push(S[w]); }
       const v = move(K);
       ok(K.length === 91 && v.min > 0.002, `${names[w]}${id === 'win' ? '得分' : '失分'}後 1.5 秒拍 10 格，每一格都跟前一格不一樣（最少動 ${cm(v.min)} 公分）`);

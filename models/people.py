@@ -197,6 +197,27 @@ def hand_open(pal):
     return p.turn(hand_frame(False)).move(HAR * vec(-1, 1, 1)).rigid(HANDL)
 
 
+FISTL = 31  # 左手握拳：另外一根骨頭，view3d.js 照姿勢決定張開的手和拳頭要顯示哪一個
+
+
+def hand_fist(pal):
+    """左手握拳：四根手指捲進手心，拇指壓在食指和中指外面"""
+    if 'fist' not in _hand:
+        def f(p):
+            d = sd_box(p, (0.001, -0.006, -0.004), (0.034, 0.036, 0.0165), 0.014)
+            for k, x in enumerate((-0.0275, -0.0092, 0.0092, 0.0275)):
+                ln = (0.90, 1.0, 1.04, 0.96)[k]
+                a, b, c, e = (x, 0.027, 0.000), (x * 1.02, 0.035 * ln, -0.038 * ln), (x * 1.0, 0.004, -0.050 * ln), (x * 0.96, -0.008, -0.030)
+                g = np.minimum(np.minimum(sd_cone(p, a, b, 0.0122, 0.0118), sd_cone(p, b, c, 0.0118, 0.0108)), sd_cone(p, c, e, 0.0108, 0.0095))
+                d = smin(d, g, 0.0035)
+            th = np.minimum(sd_cone(p, (0.030, -0.028, -0.008), (0.045, -0.006, -0.033), 0.0140, 0.0122), sd_cone(p, (0.045, -0.006, -0.033), (0.014, 0.002, -0.062), 0.0118, 0.0098))
+            d = smin(d, th, 0.005)
+            return smin(d, sd_cone(p, (0, -0.036, 0), (0, -0.062, 0), 0.025, 0.0225), 0.014)
+        _hand['fist'] = solid(f, (-0.06, -0.09, -0.085), (0.075, 0.07, 0.04), 0.0035, 560)
+    p = _hand['fist'].copy().color(pal)
+    return p.turn(hand_frame(False)).move(HAR * vec(-1, 1, 1)).rigid(FISTL)
+
+
 def shoes(P, main, sole, k=1.0):
     def f(p):
         q = p - vec(HIPX, 0, 0)
