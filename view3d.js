@@ -208,8 +208,8 @@
       const m = mix(a, e, 0.5), ax = unit(sub(e, a)); let p = sub(j, m); p = add(p, ax, -dot(p, ax)); if (len(p) < 0.01) p = toe;
       setBone(M, rig, ID[names[0]], a, frame(sub(j, a), p));
       setBone(M, rig, ID[names[1]], j, frame(sub(e, j), p));
-      const lift = clamp((e[1] - FLOOR - 0.07) / 0.16, 0, 0.8), c = Math.sqrt(1 - lift * lift); // 腳跟離地：腳尖朝下
-      setBone(M, rig, ID[names[2]], e, (() => { const f = unit(add(toe.map((v) => v * c), up, -lift)), u = unit(add(up, f, -dot(up, f))); return [u, f, cross(u, f)]; })());
+      const f = unit(toe), u = unit(add(up, f, -dot(up, f))); // toe：腳尖的方向，腳跟離地時朝下
+      setBone(M, rig, ID[names[2]], e, [u, f, cross(u, f)]);
     };
     leg(['thighR', 'shinR', 'footR'], hR, arr(K.kneeR), arr(K.ankR), arr(K.dirs.toeR));
     leg(['thighL', 'shinL', 'footL'], hL, arr(K.kneeL), arr(K.ankL), arr(K.dirs.toeL));

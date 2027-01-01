@@ -421,8 +421,8 @@ console.log('\n待機、墊步、腳步');
   const clampTo = (v, a, b) => (v < a ? a : v > b ? b : v), cm = (v) => (v * 100).toFixed(1), at = (q) => [q.x, q.y, q.z], mid = (K) => [0, 1, 2].map((i) => (at(K.shL)[i] + at(K.shR)[i]) / 2);
   // 一場比賽，兩個人每一格都擺姿勢。calm：減少動態效果；flat：R-11 用 2D 的立繪；patch：改一段程式再跑（拿來比較）
   const stage = (g, o = {}) => {
-    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
-    const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [] };
+    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW, feetOf };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
+    const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [], feet: (w) => P.feetOf.get(w === 'p' ? g.pad : rig) };
     S.pose = (dt) => { // 引擎走完一格之後叫
       S.t += dt; S.hits = g.events.filter((e) => e.kind === 'hit'); S.points = g.events.filter((e) => e.kind === 'point'); g.events.length = 0;
       for (const e of S.hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
@@ -467,6 +467,70 @@ console.log('\n待機、墊步、腳步');
       for (let i = 0; i < 60 * 12; i++) { m.step(DT); E.update(g, DT); S.pose(DT); m.look(null); if (m.loop === 1 && m.since !== null && m.since >= 0 && K.length < 91) K.push(S[w]); }
       const v = move(K);
       ok(K.length === 91 && v.min > 0.002, `${names[w]}${id === 'win' ? '得分' : '失分'}後 1.5 秒拍 10 格，每一格都跟前一格不一樣（最少動 ${cm(v.min)} 公分）`);
+    }
+  }
+  // ---- 3. 腳步：踩在地上的腳不會滑，人停下來腳也到位；近的小碎步，遠的交叉步；起步先傾、停下來煞住 ----
+  {
+    // 3D 畫面真的畫出來的腳掌前端在哪裡（模型站直時在腳踝前 13 公分的鞋底；腳跟離地時，踩著地的是這裡）
+    const poseAt = {}, toes = (w, K) => {
+      const q = poseAt[w] || (poseAt[w] = {}), M = (q.M = V.poseBones(rig, K, { look: [0, 0, 0], k: 1, st: q.st || (q.st = {}) }, q.M).M);
+      return { L: V.mulPoint(M, V.ID.footL, [-R.hipX, 0, -0.13]), R: V.mulPoint(M, V.ID.footR, [R.hipX, 0, -0.13]) };
+    };
+    const knee = (h, k, a) => { const u = [0, 1, 2].map((i) => at(h)[i] - at(k)[i]), v = [0, 1, 2].map((i) => at(a)[i] - at(k)[i]); return Math.acos((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / Math.hypot(...u) / Math.hypot(...v)) * 180 / Math.PI; };
+    const q = (a, p) => a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * p)];
+    // 真的打幾局，每一格看踩著的那隻腳
+    for (const [o, tag] of [[{}, ''], [{ calm: true }, '（減少動態效果）']]) {
+      const slip = { p: [], r: [] }, bends = { p: [], r: [] }, air = { p: 0, r: 0 }, reach = { p: 0, r: 0 }, down = { p: 0, r: 0 };
+      for (const [d, sd] of [['normal', 3], ['expert', 5], ['hard', 11]]) {
+        const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.12, chop: 0.06, loop: 0.35, far: 0.25 } }), S = stage(g, o), was = {};
+        for (let i = 0; i < 60 * 50 && g.phase !== 'over'; i++) {
+          if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+          bot.step(g, DT); E.update(g, DT); S.pose(DT);
+          for (const w of ['p', 'r']) {
+            const K = S[w], F = S.feet(w), T = toes(w + d + (o.calm ? 1 : 0), K), old = was[w];
+            for (const k of ['L', 'R']) {
+              const on = F[k].k === undefined ? F[k].t0 < 0 : F[k].k >= 1; // 踩在地上
+              if (on) { down[w]++; if (old && old.on[k]) slip[w].push(Math.hypot(T[k][0] - old.T[k][0], T[k][2] - old.T[k][2])); if (Math.abs(T[k][1] - E.FLOOR) > 0.01) air[w]++; }
+              bends[w].push(knee(K['hip' + k], K['knee' + k], K['ank' + k]));
+            }
+            was[w] = { T, on: { L: F.L.k === undefined ? F.L.t0 < 0 : F.L.k >= 1, R: F.R.k === undefined ? F.R.t0 < 0 : F.R.k >= 1 } };
+          }
+        }
+      }
+      for (const w of ['p', 'r']) {
+        ok(slip[w].length > 5000 && q(slip[w], 0.999) < 0.002 && Math.max(...slip[w]) < 0.01, `${names[w]}${tag}打三局：腳踩在地上時不會滑（每格最多 ${(Math.max(...slip[w]) * 1000).toFixed(1)} 公釐，99.9% 在 ${(q(slip[w], 0.999) * 1000).toFixed(1)} 公釐以內）`);
+        ok(air[w] < down[w] * 0.002, `${names[w]}${tag}踩著的腳，腳尖貼在地上（${air[w]} / ${down[w]} 格沒有）`);
+        ok(q(bends[w], 0.999) < 172 && q(bends[w], 0.98) < 160, `${names[w]}${tag}跑起來膝蓋還是彎的：98% 在 ${q(bends[w], 0.98).toFixed(0)} 度以內，最直 ${Math.max(...bends[w]).toFixed(0)} 度（180 是打直）`);
+      }
+    }
+    // 手指花 0.3 秒把球拍從 [x, z] 滑到另一個 [x, z]，停住
+    const run = ([x0, z0], [x1, z1], o) => {
+      const g = E.createGame('normal', { first: 'r', rng: rand(4) }), S = stage(g, o), out = []; g.timer = 1e9; g.pad.x = x0; g.pad.z = z0;
+      for (let i = 0; i < 60 * 3.5; i++) {
+        const k = clampTo((i / 60 - 1.5) / 0.3, 0, 1), e = k * k * (3 - 2 * k);
+        g.pad.tx = x0 + (x1 - x0) * e; g.pad.tz = z0 + (z1 - z0) * e;
+        E.update(g, DT); S.pose(DT); const F = S.feet('p'), b = g.pad.body, on = (f) => (f.k === undefined ? f.t0 < 0 : f.k >= 1);
+        out.push({ t: i / 60 - 1.5, K: S.p, v: Math.hypot(b.vx, b.vz), x: S.p.hip.x, z: S.p.hip.z, L: on(F.L), R: on(F.R) });
+      }
+      return out;
+    };
+    const Z = E.PAD.restZ, stiff = { patch: (c) => c.replace(/(const LIFE = \{[\s\S]*?\n {2}\};)/, '$1 Object.assign(LIFE, { roll: 0, pitch: 0 });') }; // stiff：上身不傾，拿來比較
+    for (const [name, from, to, cross] of [['往右一小步', [0.3, Z], [0.55, Z], false], ['往左一小步', [0.55, Z], [0.3, Z], false], ['往右', [-0.6, Z], [0.6, Z], false], ['往左', [0.6, Z], [-0.6, Z], false],
+      ['往右跑到底', [-1.15, Z], [1.15, Z], true], ['往左跑到底', [1.15, Z], [-1.15, Z], true], ['退台', [0.3, Z], [0.3, 2.9], null], ['從遠台回來', [0.3, 2.9], [0.3, Z], null]]) {
+      const A = run(from, to), flat = run(from, to, stiff), end = A[A.length - 1], i0 = A.findIndex((a) => a.t > 0 && a.v > 0.1), stop = A.findIndex((a, i) => i > i0 + 5 && a.v < 0.15), T = A[stop].t, d = Math.sign(to[0] - from[0]);
+      const gone = Math.hypot(end.x - A[i0].x, end.z - A[i0].z), foot = (a, k) => [a.K['ank' + k].x, a.K['ank' + k].z], off = (a, k) => Math.hypot(foot(a, k)[0] - foot(end, k)[0], foot(a, k)[1] - foot(end, k)[1]);
+      const done = A.findIndex((a, i) => i > i0 && A.slice(i).every((b) => b.L && b.R && off(b, 'L') < 0.03 && off(b, 'R') < 0.03));
+      ok(done >= 0 && A[done].t - T < 0.3, `${name}（身體走 ${gone.toFixed(2)} 公尺）：停下來後 ${done < 0 ? '一直沒有' : Math.max(0, A[done].t - T).toFixed(2) + ' 秒'}收回站位`);
+      const first = A.findIndex((a, i) => i > 60 && a.t > -0.01 && (!a.L || !a.R)), slid = first < 0 ? 9 : Math.hypot(A[first].x - A[i0 - 1].x, A[first].z - A[i0 - 1].z);
+      ok(slid < 0.06, `${name}：身體才滑 ${cm(slid)} 公分，腳就出去了`);
+      if (cross === null) continue;
+      const over = Math.max(...A.slice(i0).map((a) => Math.max((foot(a, 'L')[0] - foot(end, 'L')[0]) * d, (foot(a, 'R')[0] - foot(end, 'R')[0]) * d)));
+      ok(over < 0.06, `${name}：腳沒有跨過頭再收回來（最多超出 ${cm(over)} 公分）`);
+      // 交叉：後面那隻腳落地的地方，超過前腳原本踩的地方
+      const back = d > 0 ? 'L' : 'R', front = d > 0 ? 'R' : 'L', swap = A.some((a, i) => i > i0 && a[back] && !A[i - 1][back] && (foot(a, back)[0] - foot(A.slice(0, i).filter((b) => b[front]).pop(), front)[0]) * d > 0), steps = ['L', 'R'].map((k) => A.slice(1).filter((a, i) => !a[k] && A[i][k] && a.t > 0).length);
+      ok(swap === cross, `${name}：${cross ? '用交叉步，後面那隻腳跨到前面' : '不用交叉步，兩隻腳沒有交叉'}（左腳 ${steps[0]} 步、右腳 ${steps[1]} 步）`);
+      const tilt = A.map((a, i) => (mid(a.K)[0] - mid(flat[i].K)[0]) * d), go = Math.max(...tilt.slice(i0, stop)), brake = -Math.min(...tilt.slice(i0 + 6, stop + 20));
+      if (!/一小步/.test(name)) ok(go > 0.04 && brake > 0.025 && tilt.indexOf(go) < tilt.indexOf(-brake), `${name}：起步時上身先往前傾 ${cm(go)} 公分，停下來時往回煞 ${cm(brake)} 公分`);
     }
   }
 })();
