@@ -162,7 +162,7 @@
     return add(add(a, u, q), unit(add(pole, u, -dot(pole, u))), h);
   }
 
-  // K：playerPose() 的結果。o：{ look 眼睛看的地方, yaw 頭最多轉幾度, tilt 頭最多抬幾度, hb 正手 0～反手 1, hold 拿著球 0～1, eye 鏡頭的位置（給了才會把球拍轉過來）, st 每個人自己的狀態, k 平滑的速度 0～1 }
+  // K：playerPose() 的結果。o：{ look 眼睛看的地方, yaw 頭最多轉幾度, tilt 頭最多抬幾度, down 頭最多低幾度, neck 脖子跟胸口最多差幾度, hb 正手 0～反手 1, hold 拿著球 0～1, eye 鏡頭的位置（給了才會把球拍轉過來）, st 每個人自己的狀態, k 平滑的速度 0～1 }
   function poseBones(rig, K, o, out) {
     const M = out || new Float32Array(MAX_BONES * 12), s = K.s, st = o.st || {}, k = o.k === undefined ? 1 : o.k;
     const hip = arr(K.hip), hL = arr(K.hipL), hR = arr(K.hipR), sL = arr(K.shL), sR = arr(K.shR), up = [0, 1, 0];
@@ -170,15 +170,16 @@
     setBone(M, rig, ID.pelvis, hip, frame(sub(hR, hL), mix(up, spine, 0.5)));
     const F = frame(right, spine);
     setBone(M, rig, ID.chest, sc, F);
-    // 頭：朝身體的前面，再往球那邊轉一點（不會轉過頭）；身體前傾時頭還是抬著看球
-    const neck = add(sc, F[1], 0.07), body = unit([right[2], 0, -right[0]]); // 身體的正前方（水平）
-    const to = unit(sub(o.look || add(neck, body, 3), neck)), side = [-body[2], 0, body[0]];
-    const yawMax = ((o.yaw === undefined ? 50 : o.yaw) * Math.PI) / 180, tilt = ((o.tilt === undefined ? 22 : o.tilt) * Math.PI) / 180;
-    let yw = clamp(Math.atan2(dot(to, side), dot(to, body)), -yawMax, yawMax), pt = clamp(Math.asin(clamp(to[1], -1, 1)), -tilt * 1.4, tilt);
-    if (dot(to, body) < 0) yw *= 0.3; // 球在背後：不要整個回頭
-    if (st.yw === undefined) { st.yw = yw; st.pt = pt; }
-    st.yw += (yw - st.yw) * k; st.pt += (pt - st.pt) * k; yw = st.yw; pt = st.pt;
-    const flat = add(body.map((v) => v * Math.cos(yw)), side, Math.sin(yw)), face = add(flat.map((v) => v * Math.cos(pt)), up, Math.sin(pt));
+    // 頭：以球桌的方向為準，往看的地方轉。真人揮拍時身體在下面轉，頭幾乎不動（擊球前後每秒只轉約 90 度，朝右 20～25 度、低頭 17 度），剩下的角度是眼睛在看
+    // 所以小角度整個轉過去，越大轉得越少，最多 yaw 度；脖子跟胸口最多差 neck 度
+    const neck = add(sc, F[1], 0.07), body = unit([right[2], 0, -right[0]]), fwd = [0, 0, -s], rt = [s, 0, 0]; // body：胸口的正前方（水平）
+    const to = unit(sub(o.look || add(neck, body, 3), neck)), D = Math.PI / 180, lim = (a, d, v) => (a === undefined ? d : a) * D * Math.tanh(v / ((a === undefined ? d : a) * D));
+    const at = Math.atan2(dot(body, rt), dot(body, fwd)), raw = Math.atan2(dot(to, rt), dot(to, fwd)), want = raw * (Math.abs(raw) > Math.PI / 2 ? 1 + Math.cos(raw) : 1), el = Math.asin(clamp(to[1], -1, 1)); // 球在背後：不要整個回頭
+    const yw1 = lim(o.yaw, 50, want), pt1 = el > 0 ? lim(o.tilt, 22, el) : lim(o.down, 31, el);
+    if (st.yw === undefined) { st.yw = yw1; st.pt = pt1; }
+    st.yw += (yw1 - st.yw) * k; st.pt += (pt1 - st.pt) * k;
+    const nk = (o.neck || 65) * D, yw = clamp(st.yw - at, -nk, nk) + at, pt = st.pt;
+    const flat = add(fwd.map((v) => v * Math.cos(yw)), rt, Math.sin(yw)), face = add(flat.map((v) => v * Math.cos(pt)), up, Math.sin(pt));
     const crown = unit(add(add(up, face, -dot(up, face)), F[1], 0.35)); // 頭跟著上身斜一點點
     setBone(M, rig, ID.head, neck, (() => { const x = unit(face), u = unit(add(crown, x, -dot(crown, x))); return [u, x, cross(u, x)]; })());
     // 手臂：手肘往外凸的反方向就是前臂彎過去的方向
@@ -213,7 +214,7 @@
     };
     leg(['thighR', 'shinR', 'footR'], hR, arr(K.kneeR), arr(K.ankR), arr(K.dirs.toeR));
     leg(['thighL', 'shinL', 'footL'], hL, arr(K.kneeL), arr(K.ankL), arr(K.dirs.toeL));
-    return { M, hand: { o: wR, f: H }, s };
+    return { M, hand: { o: wR, f: H }, s, look: clamp((yw - want) / D / 8, -3.5, 3.5) }; // look：頭沒轉到的角度由眼睛補，在臉的圖上要偏幾公分（圖是從正面看的，右邊是自己的左手邊）
   }
 
   // ---------------- 會飄的東西：馬尾、圍巾、尾巴 ----------------

@@ -6,6 +6,7 @@
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
 //   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
 //   6. 動作檢視（tools/motion.js）：每個動作真的用引擎打出那一種球、每一輪都一樣；還沒有動作的才標「尚未製作」
+//   7. 活人的樣子：站著等時會動但不發抖、對方擊球時墊步、踩著的腳不會滑、收拍後多過頭一點再穩住、重心在腳上、頭和眼睛跟著球；「減少動態效果」時待機和墊步停掉
 // 執行：node view3d.test.js
 const fs = require('fs');
 const path = require('path');
@@ -425,8 +426,8 @@ console.log('\n待機、墊步、腳步');
   const clampTo = (v, a, b) => (v < a ? a : v > b ? b : v), cm = (v) => (v * 100).toFixed(1), at = (q) => [q.x, q.y, q.z], mid = (K) => [0, 1, 2].map((i) => (at(K.shL)[i] + at(K.shR)[i]) / 2);
   // 一場比賽，兩個人每一格都擺姿勢。calm：減少動態效果；flat：R-11 用 2D 的立繪；patch：改一段程式再跑（拿來比較）
   const stage = (g, o = {}) => {
-    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW, feetOf };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
-    const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [], feet: (w) => P.feetOf.get(w === 'p' ? g.pad : rig) };
+    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', (o.patch ? o.patch(src) : src) + '\nreturn { playerPose, lastStroke, FOLLOW, feetOf, GAZE: typeof GAZE === "undefined" ? null : GAZE };')(E, g, !!o.calm, () => !!o.top, () => !!o.top, clampTo, E.FLOOR, E.HX, E.HZ);
+    const rig = { x: g.robot.x, y: 0.2, z: g.robot.z, swing: 0, body: null, square: !!o.flat }, S = { t: 0, rig, p: null, r: null, hits: [], points: [], GAZE: P.GAZE, feet: (w) => P.feetOf.get(w === 'p' ? g.pad : rig) };
     S.pose = (dt) => { // 引擎走完一格之後叫
       S.t += dt; S.hits = g.events.filter((e) => e.kind === 'hit'); S.points = g.events.filter((e) => e.kind === 'point'); g.events.length = 0;
       for (const e of S.hits) P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive';
@@ -572,6 +573,76 @@ console.log('\n待機、墊步、腳步');
       const tilt = A.map((a, i) => (mid(a.K)[0] - mid(flat[i].K)[0]) * d), go = Math.max(...tilt.slice(i0, stop)), brake = -Math.min(...tilt.slice(i0 + 6, stop + 20));
       if (!/一小步/.test(name)) ok(go > 0.04 && brake > 0.025 && tilt.indexOf(go) < tilt.indexOf(-brake), `${name}：起步時上身先往前傾 ${cm(go)} 公分，停下來時往回煞 ${cm(brake)} 公分`);
     }
+  }
+  // ---- 站得穩：擊球和等發球時重心要在腳上面，超過前腳的腳尖看起來會像快往前倒 ----
+  { // 重心照人體各段的重量算（Dempster：頭頸 8%、軀幹 50%、手臂各 5%、大腿各 10%、小腿加腳各 6%）；腳尖在腳踝前面約 17 公分
+    const PARTS = [[(K) => K.head, 8], [(K) => between(K.hip, between(K.shL, K.shR, 0.5), 0.45), 50], [(K) => between(K.shL, K.elL, 0.45), 2.7], [(K) => between(K.shR, K.elR, 0.45), 2.7], [(K) => between(K.elL, K.handL, 0.6), 2.3], [(K) => between(K.elR, K.handR, 0.6), 2.5], [(K) => between(K.hipL, K.kneeL, 0.43), 10], [(K) => between(K.hipR, K.kneeR, 0.43), 10], [(K) => between(K.kneeL, K.ankL, 0.5), 6], [(K) => between(K.kneeR, K.ankR, 0.5), 6]];
+    const between = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }), sum = PARTS.reduce((t, x) => t + x[1], 0);
+    const over = (K, s0) => s0 * (Math.min(s0 * K.ankL.z, s0 * K.ankR.z) * s0 - PARTS.reduce((t, x) => t + x[0](K).z * x[1], 0) / sum) - 0.17, R = {}; // 超過前腳腳尖幾公尺
+    for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
+      const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.1, chop: 0.05, loop: 0.3, far: 0.15 } }), S = stage(g);
+      for (let i = 0; i < 60 * 40 && g.phase !== 'over'; i++) {
+        if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+        bot.step(g, DT); E.update(g, DT); S.pose(DT);
+        for (const w of ['p', 'r']) { const K = S[w], hit = S.hits.some((e) => e.who === w), k = hit ? names[w] + (K.fh ? '正手擊球' : '反手擊球') : g.phase === 'serveWait' ? names[w] + '等發球' : null; if (k) (R[k] = R[k] || []).push(over(K, w === 'p' ? 1 : -1)); }
+      }
+    }
+    const bad = Object.keys(R).map((k) => [k, Math.round(100 * R[k].filter((x) => x > 0).length / R[k].length)]);
+    ok(bad.length === 6 && bad.every((x) => x[1] <= 12), `擊球和等發球時重心在腳上面，不會像快往前倒（重心超過前腳腳尖的比例：${bad.map((x) => x[0] + ' ' + x[1] + '%').join('、')}）`);
+  }
+  // ---- 4. 還原：收拍後身體先多過頭一點再穩住，不是等速滑回去；球拍照樣回到手指的位置 ----
+  {
+    const plain = { patch: (c) => c.replace(/(const LIFE = \{[\s\S]*?\n {2}\};)/, '$1 Object.assign(LIFE, { back: null });') }; // 直接滑回去：拿來比較
+    const swing = (id, w, o) => { // 第 1 輪擊球後每一格：[秒, 姿勢]
+      const m = MO.create(id, w), g = m.game, S = stage(g, o), out = [], run = g.diff.rSpeed;
+      for (let i = 0; i < 60 * 9; i++) { g.diff.rSpeed = m.since === null ? run : 0; m.step(DT); // R-11 打完先站著，才看得出是身體在晃
+        E.update(g, DT); S.pose(DT); m.look(null); if (m.loop === 1 && m.since !== null) out.push([m.since, S[w]]); }
+      return out;
+    };
+    for (const w of ['p', 'r']) for (const [id, name] of [['fh', '正手'], ['bh', '反手']]) {
+      const s0 = w === 'p' ? 1 : -1, turn = (K) => Math.atan2(s0 * (K.shR.z - K.shL.z), s0 * (K.shR.x - K.shL.x)) * 180 / Math.PI, arm = (K) => -s0 * (K.handL.z - K.neck.z) * 100;
+      const A = swing(id, w), B = swing(id, w, plain), C = swing(id, w, { calm: true }), when = (X, t) => X.find((a) => a[0] >= t)[1];
+      const back = (X, f) => { const end = f(when(X, 1.5)), full = f(when(X, 0.2)) - end, over = Math.max(...X.filter((a) => a[0] > 0.3 && a[0] < 1.4).map((a) => (f(a[1]) - end) / -full)), left = Math.max(...X.filter((a) => a[0] > 1.15 && a[0] < 1.5).map((a) => Math.abs((f(a[1]) - end) / full))); return { full, over, left }; };
+      const t = back(A, turn), h = back(A, arm), c = back(C, turn);
+      ok(t.over > 0.15 && t.over < 0.45 && t.left < 0.06 && h.over > 0.12 && h.over < 0.45, `${names[w]}${name}收拍後：肩膀轉回來時多過頭 ${(t.over * 100).toFixed(0)}%（${Math.abs(t.over * t.full).toFixed(1)} 度）、空著的手 ${(h.over * 100).toFixed(0)}%，再穩住`);
+      ok(c.over < 0.04, `${names[w]}${name}「減少動態效果」時直接回到準備姿勢（過頭 ${(c.over * 100).toFixed(0)}%）`);
+      const gap = Math.max(...A.map((a, i) => (a[0] < 0.01 || a[0] > 0.62 ? dist(at(a[1].blade), at(B[i][1].blade)) : 0)));
+      ok(gap < 0.001, `${names[w]}${name}：擊球那一刻和回到準備姿勢後，球拍的位置沒有跟著晃（差 ${cm(gap)} 公分）`);
+    }
+  }
+  // ---- 5. 視線：球過來時跟著球，打出去後抬頭看對手。揮拍時頭要跟真人一樣穩（量比賽影片：頭朝右約 20 度、低頭約 17 度，剩下的角度是眼睛在看），不會被身體帶著甩 ----
+  {
+    const D = 180 / Math.PI, q = (a, p) => a.slice().sort((x, y) => x - y)[Math.floor((a.length - 1) * p)];
+    for (const w of ['p', 'r']) {
+      const foe = w === 'p' ? 'r' : 'p', s0 = w === 'p' ? 1 : -1, come = [], away = [], side = [], low = [], fast = [];
+      const to = (from, t) => { const v = [(t[0] - from[0]) * s0, t[1] - from[1], (from[2] - t[2]) * s0]; return [Math.atan2(v[0], v[2]) * D, Math.asin(v[1] / Math.hypot(...v)) * D]; }; // [往自己的右邊幾度, 往上幾度]，正對球桌是 0
+      for (const [d, sd] of [['normal', 21], ['hard', 22], ['expert', 23]]) {
+        const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.1, chop: 0.05, loop: 0.3, far: 0.15 } }), S = stage(g), st = {}, last = { p: -99, r: -99 }, log = [];
+        for (let i = 0; i < 60 * 40 && g.phase !== 'over'; i++) {
+          if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+          bot.step(g, DT); E.update(g, DT); S.pose(DT); for (const e of S.hits) last[e.who] = i;
+          const K = S[w], b = g.ball, ball = [b.x, b.y, b.z], G = S.GAZE || { yaw: 50, tilt: 14, rate: 10 };
+          const { M } = V.poseBones(rig, K, { look: K.look ? at(K.look) : ball, hb: K.hb, hold: K.hold, st, k: 1 - Math.exp(-DT * G.rate), yaw: G.yaw, tilt: G.tilt, down: G.down });
+          const face = to(V.mulPoint(M, V.ID.head, [0, 1.6, 0]), V.mulPoint(M, V.ID.head, [0, 1.6, -1])), b2 = to(at(K.head), ball), him = to(at(K.head), at(S[foe].neck)); // 鼻子朝哪裡、球在哪裡、對手在哪裡
+          log.push([face[0], last[w] === i && K.fh, face[1]]);
+          if (g.phase !== 'rally' && g.phase !== 'serve') continue;
+          if (g.hitter === foe && (i - last[foe]) * DT > 0.15 && (K.head.z - b.z) * s0 > 0.6) come.push(Math.abs(face[0] - b2[0])); // 球到身邊（不到 0.6 公尺）時只剩眼睛跟
+          else if (g.hitter === w && (i - last[w]) * DT > 0.35) away.push(Math.abs(face[0] - him[0]));
+        }
+        log.forEach((x, i) => { if (!x[1] || i < 20 || i + 20 > log.length) return; side.push(x[0]); low.push(-x[2]); fast.push(Math.max(...log.slice(i - 18, i + 19).map((y, j) => Math.abs(y[0] - log[i - 19 + j][0]) / DT))); });
+      }
+      ok(side.length > 25 && q(side, 0.5) > 12 && q(side, 0.5) < 35 && q(low, 0.5) > 9 && q(low, 0.5) < 24, `${names[w]}正手擊球那一刻：頭朝右 ${q(side, 0.5).toFixed(0)} 度、低頭 ${q(low, 0.5).toFixed(0)} 度（真人中間一半 12～54、9～24）`);
+      ok(q(fast, 0.5) < 220 && q(fast, 0.9) < 350, `${names[w]}揮正手時頭不會被身體帶著甩：擊球前後 0.3 秒最快每秒轉 ${q(fast, 0.5).toFixed(0)} 度（真人約 350）`);
+      ok(q(come, 0.5) < 5 && q(come, 0.9) < 14, `${names[w]}球飛過來時頭跟著球：一半的時間差 ${q(come, 0.5).toFixed(0)} 度以內，90% 在 ${q(come, 0.9).toFixed(0)} 度以內（眼睛補剩下的）`);
+      ok(q(away, 0.5) < 4 && q(away, 0.9) < 10, `${names[w]}打出去後看著對手：一半的時間差 ${q(away, 0.5).toFixed(0)} 度以內，90% 在 ${q(away, 0.9).toFixed(0)} 度以內`);
+    }
+    // 眼睛要往球的那一邊轉。臉的圖是從正面看的，圖的右邊是自己的左手邊
+    const g = E.createGame('normal', { rng: rand(3) }), S = stage(g), eyes = (x) => {
+      Object.assign(g, { phase: 'rally', hitter: 'p' }); const out = {};
+      for (let i = 0; i < 40; i++) { Object.assign(g.ball, { x: g.robot.x + x, y: 0.2, z: g.robot.z + 1, vx: 0, vy: 0, vz: -4 }); S.pose(DT); }
+      const K = S.r; out.flat = K.glance; out.deep = V.poseBones(rig, K, { look: at(K.look), yaw: 30 }).look; return out;
+    }, l = eyes(-1.2), r = eyes(1.2);
+    ok(l.flat < -1 && l.deep < -0.5 && r.flat > 1 && r.deep > 0.5, `R-11 的眼睛往球那邊轉：球在畫面左邊時往左 ${(-l.flat).toFixed(1)}（3D ${(-l.deep).toFixed(1)}）公分，在右邊時往右 ${r.flat.toFixed(1)}（3D ${r.deep.toFixed(1)}）公分`);
   }
 })();
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
