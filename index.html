@@ -446,7 +446,7 @@ button { font: inherit; color: inherit; }
 <script src="skins.js?v=0d7b1e89"></script>
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
-<script src="view3d.js?v=27699ec0"></script>
+<script src="view3d.js?v=bb37ccb7"></script>
 <script>
 (function () {
   'use strict';
@@ -483,7 +483,7 @@ button { font: inherit; color: inherit; }
   let demo = false, demoFar = false;
   // 動作檢視（開發工具，說明在 tools/motion.js 最上面）：?motion=fh&who=p&skin=sakura 重複播放一個動作。
   // 網址有 motion 才下載那個檔案；其他設定跟觀戰模式一樣（不記成績、不震動）。版本號用 node cache.test.js --fix 更新
-  const MOTION = '27d763d7';
+  const MOTION = '9ece3c7d';
   let motion = null, motionAsk = false;
   try { const q = new URLSearchParams(location.search); demo = (q.has('demo') || q.has('motion')) && !!window.R11Bot; demoFar = q.get('demo') === 'far'; motionAsk = demo && q.has('motion'); } catch (e) { /* ignore */ }
   if (demo) { modeKey = 'cpu'; roomParam = ''; vibeOn = false; } // nobody is holding the phone: no vibration
@@ -966,7 +966,6 @@ button { font: inherit; color: inherit; }
     const v = vlerp(old, want, k); // 剛好反方向時（內插會經過 0）從側面繞過去
     return vnorm(vdot(old, want) < -0.8 ? vadd(v, side, vdot(side, want) < 0 ? -k : k) : v);
   }
-  const feetOf = new WeakMap(); // 每個人兩隻腳踩在哪裡（世界座標），換腳時記下起點和開始時間
   // ---------------- 擊球動作（照桌球動作分析論文量到的關節角度） ----------------
   // 四個關鍵姿勢：ready 準備、back 引拍到底、hit 擊球、end 收拍到底。單位是度，數字是論文裡選手的平均值：
   //   正手拉上旋：Bańkosz & Winiarski 2020 兩篇（doi 10.1155/2020/8413948、PMC7039029）、Xia 等 2020（PMC7675628）
@@ -1018,23 +1017,133 @@ button { font: inherit; color: inherit; }
   // 膝蓋彎多少 → 骨盆多高（餘弦定理：大腿 0.44、小腿 0.43，再扣掉兩腳站開的距離）。
   // 比論文多彎 25 度：鏡頭在背後上方，站太高頭會擋住球桌
   const hipAt = (kn) => FLOOR + 0.07 + Math.sqrt(0.306 + 0.3784 * Math.cos((kn + 25) * rad));
+  // ---------------- 活人的樣子：待機 ----------------
+  // 數字是從真的比賽量的：OpenTTGames 資料集（OSAI，CC BY-NC-SA 4.0，https://lab.osai.ai/）六段每秒 120 格的側面影片，
+  // 用 MediaPipe 抓關節，再用球桌的尺寸換成公尺。只記數字，影片不在這裡。這些動作只動身體，球拍的位置（T）先算好了，不受影響。
+  //   等對方發球時：骨盆前後晃 3～6 公分、上下 2～6 公分，每秒 1～1.6 次。左右從側面看不到，照前後估的
+  const LIFE = {
+    sway: 0.036, fore: 0.014, bob: 0.018, breath: 0.008, // 重心左右、前後、膝蓋上下、呼吸時肩膀的起伏：離中間最多幾公尺
+    beat: { p: 0.66, r: 0.79 }, // 每秒左右晃幾次（膝蓋上下是兩倍）：兩個人不一樣快，才不會一起動
+    hop: 1, // 分腿墊步跳多高（1 = 照 HOP 量到的）
+    back: { calm: 3.5, beat: 9.5 }, // 收拍後還原：多過頭三成，約 0.8 秒穩住（真人約 0.5 秒回到準備位置，多過去一點再回來）
+    roll: 0.012, pitch: 0.008, // 起步、煞車時上身往旁邊、往前後傾多少（弧度，乘上身體的加速度）：側面影片量不到左右，估的
+  };
+  // 分腿墊步：對方擊球（0 秒）前後骨盆比平常高多少公尺（真人 19 次的平均）：擊球那一刻跳起來，0.2 秒後落地，膝蓋彎到最低再蹬出去
+  const HOP = [[-0.12, 0], [-0.08, 0.009], [0, 0.036], [0.06, 0.049], [0.17, 0.013], [0.25, -0.048], [0.33, -0.065], [0.42, -0.036], [0.5, -0.021], [0.62, 0]];
+  const HOPFEET = [-0.02, 0.03, 0.18]; // 第一隻、第二隻腳什麼時候離地，在空中幾秒（真人：-0.02 秒離地，0.16、0.21 秒落地）
+  function curve(P, t) { // 通過每一點的平滑曲線，頭尾是平的
+    const n = P.length - 1; if (t <= P[0][0] || t >= P[n][0]) return 0;
+    let i = 1; while (P[i][0] < t) i++;
+    const m = (j) => (j > 0 && j < n ? (P[j + 1][1] - P[j - 1][1]) / (P[j + 1][0] - P[j - 1][0]) : 0), [a, y0] = P[i - 1], [b, y1] = P[i], h = b - a, u = (t - a) / h, w = 1 - u;
+    return y0 * w * w * (1 + 2 * u) + y1 * u * u * (3 - 2 * u) + h * u * w * (m(i - 1) * w - m(i) * u);
+  }
+  // 視線：頭最多往旁邊轉幾度（yaw）、抬幾度（tilt）、低幾度（down），rate 是多快跟上（每秒）。剩下的角度由眼睛補
+  // 照量到的真人調：正手擊球那一刻頭朝右約 20 度、低頭約 17 度，身體在下面轉的時候頭很穩，不會甩過去看球
+  const GAZE = { yaw: 30, tilt: 12, down: 20, rate: 14 };
+  // ---------------- 腳步 ----------------
+  // 踩在地上的腳完全不動（世界座標），要換位置才抬起來跨一步。先照引擎的走法（updateBody）算出身體接下來會到哪裡，腳直接踩到那裡：
+  // 人還沒動腳就先出去，人停下來時腳也剛好到位，不用多踩一步再收回來。
+  //   近的：要去的那一邊的腳先跨，另一隻跟上（小碎步，往旁邊一步最多 SIDE 公尺）；遠的：另一隻直接跨過前腳（交叉步）
+  const AHEAD = 0.03, SIDE = 0.5, CROSS = 0.75;
+  const stepSecs = (d) => Math.min(0.3, 0.065 + 0.286 * d); // 跨 d 公尺要幾秒（真人 156 步量到的：27 公分 0.13 秒、90 公分 0.28 秒）
+  const feetOf = new WeakMap(); // 每個人的兩隻腳：x、z 踩在哪裡（在空中時是要踩的地方），fx、fz 從哪裡出發，k 跨到哪了（1 是踩著），yaw 腳尖方向，a 腳跟抬幾弧度
+  // 身體畫在球拍的左邊（正手）或正後方（反手）多遠，手臂才伸得開；只影響畫面。
+  // 2D 的 R-11 往後退時拍子比身體快，身體要畫在拍子後面，手和拍子才不會被自己擋住
+  function beside(p, b, hb, sq) {
+    const rel = b.s * (p.x - b.x), a = clamp(rel - 0.56, -0.4, 0.12);
+    return [a + (clamp(rel + 0.02, -0.2, 0.15) - a) * hb, -0.04 + 0.16 * hb + (sq ? clamp(b.s * (p.z - b.z) + 0.34, 0, 0.5) : 0)];
+  }
+  // 接下來 0.45 秒身體會到哪裡，每 AHEAD 秒一點：[x, z, 正手 0～反手 1, 速度 x, 速度 z]。
+  // 真人的球拍 0.04 秒後就追到手指，當作手指不會再動；R-11 是用固定的速度走到它打算去的地方（plan）
+  function ahead(p, st, sq) {
+    const b = p.body, s = b.s, g = { x: p.x, z: p.z, body: Object.assign({}, b) }, out = [], e = (k) => 1 - Math.exp(-AHEAD * k);
+    const bot = s < 0 && !isPvp() ? game.robot : null, d = game.diff, h = AHEAD * (d.ts || 1), v = (d.rSpeed || 0) * h;
+    let hb = st.hb, ox = st.ox, oz = st.oz, wait = bot ? bot.react : 0;
+    if (!bot) { g.x += st.mx / 24; g.z += st.mz / 24; }
+    for (let i = 0; i < 16; i++) {
+      out.push([g.body.x + s * ox, g.body.z + s * oz, hb, g.body.vx, g.body.vz]);
+      if (bot && bot.plan) { if ((wait -= h) < 0) { g.x += clamp(bot.plan.x + bot.noise - g.x, -v, v); g.z += clamp(bot.plan.z - g.z, -v * d.rZ, v * d.rZ); } }
+      else if (bot) { g.x += st.mx * AHEAD; g.z += st.mz * AHEAD; } // 打完走回去：照現在的速度
+      E.updateBody(g, AHEAD);
+      hb += ((g.body.hand === 'bh' ? 1 : 0) - hb) * e(12);
+      const q = beside(g, g.body, hb, sq); ox += (q[0] - ox) * e(7); oz += (q[1] - oz) * e(sq ? 14 : 7);
+    }
+    return out;
+  }
+  // 第 t 秒時這隻腳該在哪裡：兩腳站寬，正手時右腳在後面、腳尖往外。重心落在腳踝前面 7～11 公分（真人 6，中間一半的人 1～14），腳再後面就像快往前撲
+  function spot(path, s, k, t) {
+    const i = Math.min(path.length - 1.001, t / AHEAD), j = Math.floor(i), A = path[j], B = path[j + 1], at = (n) => A[n] + (B[n] - A[n]) * (i - j), hb = at(2);
+    return k === 'L' ? { x: at(0) - s * 0.34, z: at(1) + s * (0.08 * hb - 0.18), yaw: 0.05 - 0.3 * hb } : { x: at(0) + s * 0.34, z: at(1) + s * (0.07 - 0.14 * hb), yaw: 0.6 - 0.3 * hb };
+  }
+  const gapOf = (f, h) => Math.hypot(h.x - f.x, h.z - f.z);
+  // 要踩哪裡：t 秒後落地時身體會到的地方；身體快停了就直接踩到最後的位置，不用再補一步
+  function aimFoot(path, s, k, t) {
+    const a = spot(path, s, k, t + 0.07), b = spot(path, s, k, 0.45), w = clamp(1.4 - gapOf(a, b) / 0.25, 0, 1);
+    return { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, yaw: a.yaw + (b.yaw - a.yaw) * w };
+  }
+  // 兩隻腳往前走一格。firm：正在擊球，腳盡量不動；hops：墊步，還踩著的腳有幾隻要在這一格離地；air：墊步時在空中幾秒
+  function walk(p, path, dt, firm, hops, air) {
+    const s = p.body.s, put = (k) => { const h = spot(path, s, k, 0); return Object.assign(h, { fx: h.x, fz: h.z, fy: h.yaw, k: 1, dur: 0.1, lift: 0, pass: 0, wide: 0, rest: 9, a: 0 }); };
+    let F = feetOf.get(p);
+    if (!F || gapOf(F.L, spot(path, s, 'L', 0)) > 1.3) feetOf.set(p, F = { L: put('L'), R: put('R') }); // 剛上場，或人一下子換了位置
+    const A = path[0], Z = path[path.length - 1], dx = s * (Z[0] - A[0]), dz = s * (Z[1] - A[1]), wide = Math.abs(dx) > Math.abs(dz);
+    const lead = 0.68 * dx + 0.26 * (1 - A[2]) * dz > 0 ? 'R' : 'L', trail = lead === 'R' ? 'L' : 'R'; // lead：要去的那一邊的腳
+    const Q = F[trail], home = spot(path, s, trail, 0.45), cross = wide && Math.hypot(home.x - (Q.k < 1 ? Q.fx : Q.x), home.z - (Q.k < 1 ? Q.fz : Q.z)) > CROSS; // 另一隻腳離得很遠：要用交叉步跨過去
+    // 從 (fx, fz) 跨到 t 秒後該踩的地方：一步不會太大。最後的位置在前腳的另一邊時是交叉步：直接跨到那裡，從前腳的前面繞過去
+    const aim = (f, k, t, e) => {
+      const end = spot(path, s, k, 0.45), past = wide && k === trail && (k === 'L' ? 1 : -1) * s * (end.x - F[lead].x) > -0.1, h = past ? end : aimFoot(path, s, k, t);
+      h.x += (k === 'L' ? -s : s) * f.wide; // 墊步落地時兩腳站開一點
+      const d = Math.hypot(h.x - f.fx, h.z - f.fz), c = Math.min(1, (cross && k === lead ? SIDE : 1.3) / (d || 1));
+      f.x += (f.fx + (h.x - f.fx) * c - f.x) * e; f.z += (f.fz + (h.z - f.fz) * c - f.z) * e; f.yaw += (h.yaw - f.yaw) * e;
+      f.pass += ((past ? 0.14 : 0) - f.pass) * e;
+      f.dur = Math.max(e < 1 ? f.dur : 0, stepSecs(d * c));
+    };
+    for (const k of ['L', 'R']) {
+      const f = F[k]; f.rest += dt;
+      if (f.k >= 1) continue;
+      if (f.k < 0.85) aim(f, k, (1 - f.k) * f.dur, 1 - Math.exp(-dt * 14)); // 還在空中：跟著改要踩的地方
+      f.k = Math.min(1, f.k + dt / f.dur);
+      if (f.k >= 1) { f.rest = 0; f.pass = 0; }
+    }
+    for (const k of cross && F[trail].k >= 1 ? [trail, lead] : [lead, trail]) {
+      const f = F[k], o = F[k === 'L' ? 'R' : 'L'];
+      if (f.k < 1) continue;
+      const t = stepSecs(gapOf(f, spot(path, s, k, 0.2))), gap = gapOf(f, aimFoot(path, s, k, t));
+      // 另一隻腳離地多久以後才換這隻：小碎步等它快落地，跑得快時兩隻腳幾乎一起離地，交叉步等跨過去的那隻快踩穩
+      const wait = o.pass > 0.07 ? 0.7 * o.dur : 0.08 - 0.05 * clamp((gap - 0.3) / 0.4, 0, 1), busy = o.k < 1 && o.k * o.dur < wait;
+      const reach = Math.hypot(f.x - A[0] - s * (k === 'L' ? -0.1 : 0.1), f.z - A[1]); // 離髖關節多遠：快搆不到了就一定要跨
+      const hop = hops > 0 && (hops > 1 || o.k < 1 || gap >= gapOf(o, aimFoot(path, s, k === 'L' ? 'R' : 'L', t))); // 墊步：離該站的地方比較遠的那隻先離地
+      if (!hop && reach < 0.6 && (f.rest < 0.05 || ((gap < 0.1 + firm || busy) && reach < 0.52))) continue;
+      Object.assign(f, { fx: f.x, fz: f.z, fy: f.yaw, k: 0, pass: 0, wide: hop ? 0.04 : 0 }); aim(f, k, t, 1);
+      f.lift = 0.02 + 0.04 * clamp((gap - 0.1) / 0.5, 0, 1);
+      if (hop) { hops--; f.lift = Math.max(f.lift, 0.04); f.dur = Math.max(f.dur, air); }
+    }
+    return F;
+  }
   // 姿勢的狀態：正反手（0 = 正手、1 = 反手）、擊球後過了幾秒、引拍到哪裡，都慢慢追上目標，不會每一幀抖動
   const poseOf = new WeakMap();
+  // 這個人還有幾秒打到球（真實時間；9 = 球不會來）。pv：拍子自己往前走多快
+  function timeTo(q, who, s, pv) {
+    const b = game.ball, ts = game.diff.ts || 1;
+    if (game.phase === 'toss' && game.server === who) return (b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * E.G * (b.y - (game.serveData ? game.serveData.y0 : 0.2))))) / E.G / ts;
+    if ((game.phase !== 'rally' && game.phase !== 'serve') || game.hitter === who || s * b.vz <= 0.5) return 9;
+    if (!game.recvBounced && !(s > 0 || isPvp() ? game.hint : game.robot.plan)) return 9; // 不會落在自己這邊的球不揮
+    // 引擎在球離拍子 HIT_DZ 公尺時判擊中；拍子自己也在動（往前迎球會更快碰到），所以用兩邊接近的速度算
+    const vb = s * b.vz * ts;
+    return (s * q.z - s * b.z - E.HIT_DZ) / Math.max(vb * 0.4, vb - pv);
+  }
   function playerPose(p, now) {
     const b = p.body, s = b.s, me = s > 0 ? 'p' : 'r', sq = !!p.square;
     let st = poseOf.get(p);
-    if (!st) { st = { t: now, hb: b.hand === 'bh' ? 1 : 0, sw: 0, th: 9, tau: 9, wb: 0, type: 'drive', ox: 0, oz: 0, low: 0, rx: 0, ry: 0, rz: 0, chop: 0, hold: 0, pv: 0, bR: null, bL: null }; poseOf.set(p, st); }
-    const dt = clamp((now - st.t) / 1000, 0, 0.1); st.t = now;
+    if (!st) { st = { t: now, hb: b.hand === 'bh' ? 1 : 0, sw: 0, th: 9, tau: 9, wb: 0, type: 'drive', ox: 0, oz: 0, low: 0, rx: 0, ry: 0, rz: 0, chop: 0, hold: 0, pv: 0, bR: null, bL: null, clk: 0, idle: 0, px: p.x, pz: p.z, mx: 0, mz: 0, ax: 0, az: 0, low2: 0, hop: 9, foe: 9, feet: 0, pace: 1, amp: 0, his: false, eye: 0, dead: 0 }; poseOf.set(p, st); }
+    const dt = clamp((now - st.t) / 1000, 0, 0.1); st.t = now; st.clk += dt;
     const ease = (k) => 1 - Math.exp(-dt * k), amp = reduced ? 0.4 : isLocalPvp() ? 0.5 : 1; // 動作的幅度（關節角度和拍子的位移都會乘）：兩人俯視時拍子離手指太遠會不好接，縮小
     st.hb += ((b.hand === 'bh' ? 1 : 0) - st.hb) * ease(reduced ? 30 : 12);
     const hb = st.hb, fh = hb < 0.5, L = (a, c) => a + (c - a) * hb;
     const gb = game.ball, ts = game.diff.ts || 1, mySrv = game.server === me, tossing = mySrv && game.phase === 'toss';
     const py = tossing ? (game.serveData ? game.serveData.y0 : 0.2) : p.y; // 拋球時引擎讓拍子跟著球上下，畫面上拍子留在擊球的高度
-    // 身體畫在球拍的左邊（正手）或正後方（反手），手臂才伸得開；只影響畫面
-    const rel = s * (p.x - b.x);
-    st.ox += (L(clamp(rel - 0.56, -0.4, 0.12), clamp(rel + 0.02, -0.2, 0.15)) - st.ox) * ease(7);
-    // R-11 往後退時拍子比身體快，身體要畫在拍子後面，手和拍子才不會被自己擋住
-    st.oz += (L(-0.04, 0.12) + (sq ? clamp(s * (p.z - b.z) + 0.34, 0, 0.5) : 0) - st.oz) * ease(sq ? 14 : 7);
+    const bs = beside(p, b, hb, sq); st.ox += (bs[0] - st.ox) * ease(7); st.oz += (bs[1] - st.oz) * ease(sq ? 14 : 7);
+    if (dt > 0) { st.mx = clamp((p.x - st.px) / dt, -9, 9); st.mz = clamp((p.z - st.pz) / dt, -9, 9); st.px = p.x; st.pz = p.z; } // 球拍走多快
     const X0 = b.x + s * st.ox, Z0 = b.z + s * st.oz;
     const toW = (q) => v3(X0 + s * q.x, q.y, Z0 + s * q.z); // 自己的視角 → 世界座標
     const loc = (x, y, z) => v3(s * (x - X0), y, s * (z - Z0)); // 世界座標 → 自己的視角
@@ -1042,14 +1151,7 @@ button { font: inherit; color: inherit; }
 
     // ---- 時間：球還有幾秒到拍子（tau）、上次擊球過了幾秒（st.th），都是真實時間 ----
     st.pv += (s * (p.vz || 0) - st.pv) * ease(25);
-    let tau = 9;
-    if (tossing) tau = (gb.vy + Math.sqrt(Math.max(0, gb.vy * gb.vy + 2 * E.G * (gb.y - py)))) / E.G / ts;
-    else if ((game.phase === 'rally' || game.phase === 'serve') && game.hitter !== me && s * gb.vz > 0.5 &&
-      (game.recvBounced || (s > 0 || isPvp() ? game.hint : game.robot.plan))) { // 不會落在自己這邊的球不揮
-      // 引擎在球離拍子 HIT_DZ 公尺時判擊中；拍子自己也在動（往前迎球會更快碰到），所以用兩邊接近的速度算
-      const vb = s * gb.vz * ts;
-      tau = (s * p.z - s * gb.z - E.HIT_DZ) / Math.max(vb * 0.4, vb - st.pv);
-    }
+    let tau = timeTo(p, me, s, st.pv);
     if (p.swing > st.sw + 0.25) { st.th = (1 - p.swing) * 0.2; st.type = lastStroke[me]; st.wb = 0; tau = 9; }
     else if (st.tau >= 0 && st.tau < 0.05 && tau < 0) { st.th = 0; st.type = 'drive'; st.wb = 0; } // 揮空：拍子一樣揮過去
     else st.th += dt;
@@ -1065,12 +1167,14 @@ button { font: inherit; color: inherit; }
       wc[k] = live ? Math.pow(clamp(1 - tau / (SWING.hit * SWING.lead[k]), 0, 1), 1.5) : 0;
       we[k] = Math.sin(clamp(st.th / (SWING.end * (k === 'leg' || k === 'pel' || k === 'tr' ? 1.25 : k === 'wr' ? 0.8 : 1)), 0, 1) * Math.PI / 2) * fol;
     }
+    // 還原：腿、骨盆、軀幹（和空著的手）先多過頭一點再穩住；手臂和球拍直接回去，球拍才一直跟著手指
+    const t1 = Math.max(0, st.th - SWING.end), R = LIFE.back, settle = reduced || !R ? rest : 1 - Math.exp(-R.calm * t1) * (Math.cos(R.beat * t1) + R.calm / R.beat * Math.sin(R.beat * t1));
     // ---- 四個關鍵姿勢照時間混起來 ----
     const q = {}, c = {}; // q：現在的關節角度；c：擊球那一刻的
     for (const j of JOINTS) {
       const k = SEG[j], A = STROKE.fh, B = STROKE.bh, C = c[j] = L(A.hit[j], B.hit[j]);
       let v = C + (L(A.end[j], B.end[j]) - C) * we[k];
-      v += (L(A.ready[j], B.ready[j]) - v) * rest;
+      v += (L(A.ready[j], B.ready[j]) - v) * (k === 'leg' || k === 'pel' || k === 'tr' ? settle : rest);
       v += (L(A.back[j], B.back[j]) - v) * wb;
       q[j] = v + (C - v) * wc[k];
     }
@@ -1093,11 +1197,58 @@ button { font: inherit; color: inherit; }
     T.z -= Math.max(0, T.z + 0.26) * hb * (1 - cl) * m; // 反手引拍在肚子前面，不會繞到身體後面
     // 伸在球桌上方時不能沉進桌子裡（球漏過去往下掉、往下收拍）：桌面上方最低 7 公分，出了桌邊才慢慢可以更低
     const over = toW(T); T.y = Math.max(T.y, 0.07 - 1.3 * Math.max(0, 0.04 - Math.min(HX - Math.abs(over.x), HZ - Math.abs(over.z))));
+    // ---- 分腿墊步：對方擊球時輕跳，落地膝蓋彎下，再往球的方向蹬出去。st.hop 是離對方擊球幾秒（9 = 沒在跳）----
+    const speed = Math.hypot(b.vx, b.vz), foe = s < 0 ? game.pad : isPvp() ? game.pad2 : game.robot, his = game.hitter !== me && (game.phase === 'rally' || game.phase === 'serve');
+    const soon = his ? 9 : timeTo(foe, s > 0 ? 'r' : 'p', -s, 0);
+    let hops = 0;
+    if (!reduced && LIFE.hop) {
+      const go = (t) => { st.hop = t; st.foe = t; st.feet = 2; st.pace = 1; st.amp = 1 - smooth((speed - 1.2) / 1.4); }; // 正在跑就不跳
+      if (his && !st.his) { if (st.hop > 0.1) go(0); st.foe = 0; st.pace = clamp(tau / 0.55, 0.7, 1); } // 球來得快，落地也要快一點
+      else if (!his && soon < 0.12 && st.hop > 0.62) go(-soon);
+      else st.foe = his ? st.foe + dt / st.pace : Math.min(0, Math.max(st.foe, -soon));
+      st.hop = Math.min(9, st.hop + dt / st.pace * clamp(1 + 12 * (st.foe - st.hop), 0.3, 2.5)); // 預測差一點點時慢慢對上，不會跳一格
+      while (st.feet && st.hop >= HOPFEET[2 - st.feet] && st.hop < 0.15) { st.feet--; if (st.amp > 0.3) hops++; }
+    }
+    st.his = his;
+    // ---- 待機：沒在揮拍、也沒在跑的時候，重心左右移、膝蓋微彈、呼吸 ----
+    const still = !live && st.wb < 0.05 && st.th > SWING.end && speed < 0.4 && st.hop > 0.6;
+    st.idle += ((still ? 1 : 0) - st.idle) * ease(still ? 2.5 : 10);
+    const beat = 2 * Math.PI * LIFE.beat[me] * st.clk + (s > 0 ? 0 : 1.9), idle = reduced ? 0 : st.idle * (0.85 + 0.15 * Math.sin(st.clk * 0.9)); // 每一下的幅度不太一樣，才不像機器
+    const sway = v3(LIFE.sway * Math.sin(beat) * idle, LIFE.bob * Math.sin(2 * beat + 0.5) * idle, LIFE.fore * Math.sin(beat * 0.5) * idle);
+    const keep = sq ? 0 : 0.4; // 頭和肩膀比骨盆穩一點（2D 的 R-11 是立繪，上下身要一起動）
+    hip.x += sway.x; hip.y += sway.y + (st.hop < 0.62 && !reduced ? LIFE.hop * st.amp * curve(HOP, st.hop) : 0); hip.z += sway.z;
+    // ---- 腳步 ----
+    const path = ahead(p, st, sq), F = walk(p, path, dt, tau < 0.18 || st.th < 0.1 ? 0.12 : 0, hops, HOPFEET[2] * st.pace), pyaw = sq ? 0 : q.pel * rad, rightH = v3(Math.cos(pyaw), 0, Math.sin(pyaw));
+    // 起步時身體先往要去的方向傾，停下來時往反方向煞住：看身體接下來加速多少
+    const push = (n) => s * (path[2][n] - path[0][n]) / (2 * AHEAD);
+    st.ax += (clamp(push(3), -30, 30) - st.ax) * ease(12); st.az += (clamp(push(4), -30, 30) - st.az) * ease(12);
+    const tip = reduced ? 0 : sq ? 0.3 : 1, roll = clamp(st.ax * LIFE.roll, -0.2, 0.2) * tip, pitch = clamp(-st.az * LIFE.pitch, -0.12, 0.12) * tip;
+    hip.y -= 0.03 * clamp(Math.hypot(b.vx, b.vz) / 2.5, 0, 1); // 跑的時候低一點
+    // 正手收拍時重心移到左腳，右腳跟離地；腿伸太遠時也是腳跟先離地，還不夠骨盆才放低，膝蓋就不會打直
+    const heel = reduced ? 0 : 0.6 * we.leg * mBase * (1 - st.wb) * (1 - hb);
+    let need = 0;
+    const foot = (k, side) => {
+      const f = F[k], e = f.k * f.k * (3 - 2 * f.k), up = reduced ? 0 : Math.sin(Math.PI * f.k), yw = sq ? 0 : f.fy + (f.yaw - f.fy) * e;
+      let at = loc(f.fx + (f.x - f.fx) * e, FLOOR + 0.07 + f.lift * up, f.fz + (f.z - f.fz) * e - s * f.pass * up);
+      const J = vadd(hip, rightH, 0.1 * side), short = () => J.y - at.y - Math.sqrt(Math.max(0, 0.7056 - (J.x - at.x) ** 2 - (J.z - at.z) ** 2)); // 腿還差多高才搆得到（伸到 0.84 公尺，膝蓋約 150 度）
+      const far = short(), want = Math.max(clamp(far * 9, 0, 0.95), side > 0 && f.k >= 1 ? heel : 0, f.lift * 4 * up);
+      f.a += clamp(want - f.a, -8 * dt, 20 * dt);
+      const c = Math.cos(f.a), n = Math.sin(f.a), fx = Math.sin(yw), fz = -Math.cos(yw), slide = 0.13 * (1 - c) + 0.07 * n; // 腳跟離地時繞著腳掌前端轉，腳掌前端不動
+      at.x += fx * slide; at.z += fz * slide; at.y += 0.13 * n - 0.07 * (1 - c);
+      if (f.k >= 1) need = Math.max(need, short());
+      else { // 在空中的腳被腿拉著走；快落地時踩的地方也跟著改，落地才不會跳一下
+        const d = vsub(at, J), l = vlen(d), c = Math.min(1, 0.84 / l) - 1;
+        if (c < 0) { at = vadd(at, d, c); if (f.k > 0.5) { f.x += s * d.x * c / e; f.z += s * d.z * c / e; } }
+      }
+      return { at, dir: v3(s * fx * c, -n, s * fz * c) };
+    };
+    const ftL = foot('L', -1), ftR = foot('R', 1);
+    st.low2 += clamp(clamp(need, 0, 0.14) - st.low2, -0.5 * dt, 1.5 * dt); hip.y -= st.low2;
     // ---- 身體 ----
-    const yaw = sq ? 0 : now3.yaw + clamp((P.x - 0.56) * 0.3, -0.15, 0.2) * (1 - hb), lam = (sq ? STROKE.fh.ready.lean : q.lean) * rad;
-    const right = v3(Math.cos(yaw), 0, Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw)), up = v3(0, 1, 0);
-    const pyaw = sq ? 0 : q.pel * rad, rightH = v3(Math.cos(pyaw), 0, Math.sin(pyaw));
-    const sc = vadd(vadd(hip, up, 0.5 * Math.cos(lam)), fwd, 0.5 * Math.sin(lam));
+    const yaw = sq ? 0 : now3.yaw + clamp((P.x - 0.56) * 0.3, -0.15, 0.2) * (1 - hb), lam = (sq ? STROKE.fh.ready.lean : q.lean) * rad + pitch;
+    const right = v3(Math.cos(yaw) * Math.cos(roll), -Math.cos(yaw) * Math.sin(roll), Math.sin(yaw)), fwd = v3(Math.sin(yaw), 0, -Math.cos(yaw)), up = v3(0, 1, 0);
+    const sc = vadd(vadd(vadd(hip, v3(Math.sin(roll), Math.cos(roll), 0), 0.5 * Math.cos(lam)), fwd, 0.5 * Math.sin(lam)), sway, -keep);
+    sc.y += LIFE.breath * Math.sin(st.clk * 2.7 + (s > 0 ? 0 : 1)) * idle;
     // 持拍手：握在拍柄上。搆不到時上身往球那邊傾過去
     const hand0 = vadd(T, now3.pad, -0.13);
     {
@@ -1117,37 +1268,23 @@ button { font: inherit; color: inherit; }
     const freeT = vlerp(vadd(vadd(vadd(shL, fwd, q.ff), up, q.fu), right, q.fr), st.held || shL, st.held ? st.hold : 0);
     st.bL = bend(st.bL, shL, freeT, vadd(vadd(v3(0, -0.6, 0), right, -0.7), fwd, -0.3), ease(25));
     const armL = ik(shL, freeT, 0.29, 0.27, st.bL);
-    // 腳：兩腳站寬，正手時右腳在後面；身體移太遠，腳才踩一步過去（不會在地上滑）
-    const homeL = toW(v3(-0.34, FLOOR, L(-0.1, 0.02))), homeR = toW(v3(0.34, FLOOR, L(0.16, 0.04)));
-    const vx = b.vx, vz = b.vz;
-    let F = feetOf.get(p);
-    if (!F) { F = { L: { x: homeL.x, z: homeL.z, fx: homeL.x, fz: homeL.z, t0: -1 }, R: { x: homeR.x, z: homeR.z, fx: homeR.x, fz: homeR.z, t0: -1 } }; feetOf.set(p, F); }
-    // 跑得越快步子越快，而且踩到身體「等一下」會到的地方（移動速度 × 0.12 秒），兩腳輪流；離太遠時兩腳可以同時動
-    const spd = Math.hypot(vx, vz), STEP = clamp(0.14 - spd * 0.02, 0.085, 0.14);
-    for (const [k, home, other] of [['L', homeL, 'R'], ['R', homeR, 'L']]) {
-      const f = F[k], busy = F[other].t0 >= 0 && now - F[other].t0 < F[other].dur * 1000;
-      if (f.t0 >= 0 && now - f.t0 >= f.dur * 1000) { f.t0 = -1; f.x = f.tx; f.z = f.tz; }
-      const tx = home.x + vx * 0.1, tz = home.z + vz * 0.1, gap = Math.hypot(tx - f.x, tz - f.z);
-      if (f.t0 < 0 && (gap > 0.22 && !busy || gap > 0.55)) { f.fx = f.x; f.fz = f.z; f.tx = tx; f.tz = tz; f.t0 = now; f.dur = STEP; }
-    }
-    const footAt = (f, lift) => {
-      if (f.t0 < 0) return v3(f.x, FLOOR + lift, f.z);
-      const t = clamp((now - f.t0) / (f.dur * 1000), 0, 1), e = t * t * (3 - 2 * t);
-      return v3(f.fx + (f.tx - f.fx) * e, FLOOR + (reduced ? 0 : 0.07 * Math.sin(Math.PI * t)), f.fz + (f.tz - f.fz) * e);
-    };
-    // 正手收拍時重心移到左腳，右腳跟離地
-    const heel = 0.07 * we.leg * mBase * (1 - st.wb) * (1 - hb), fL = footAt(F.L, 0), fR = footAt(F.R, reduced ? 0 : heel);
-    const hipLw = toW(vadd(hip, rightH, -0.1)), hipRw = toW(vadd(hip, rightH, 0.1));
-    const ankL = v3(fL.x, fL.y + 0.07, fL.z), ankR = v3(fR.x, fR.y + 0.07, fR.z);
+    const hipLw = toW(vadd(hip, rightH, -0.1)), hipRw = toW(vadd(hip, rightH, 0.1)), ankL = toW(ftL.at), ankR = toW(ftR.at);
     const kneePole = (sideK) => v3(s * 0.45 * sideK, 0.1, -s); // 膝蓋往前、稍微往外開
     const legL = ik(hipLw, ankL, 0.44, 0.43, kneePole(-1)), legR = ik(hipRw, ankR, 0.44, 0.43, kneePole(1));
-    const dir = (a) => v3(s * Math.sin(a), 0, -s * Math.cos(a)), W = (a) => v3(s * a.x, a.y, s * a.z);
+    const W = (a) => v3(s * a.x, a.y, s * a.z);
+    // ---- 視線：球過來時跟著球；打出去 0.12 秒後抬頭看對手。拋球、剛得分時看球，等發球時看對手 ----
+    const busy = game.phase === 'rally' || game.phase === 'serve'; st.dead = busy || game.phase === 'toss' || game.phase === 'serveWait' ? 0 : st.dead + dt;
+    const ballNow = busy ? his || st.th < 0.12 : game.phase === 'toss' || (game.phase !== 'serveWait' && st.dead < 0.5);
+    st.eye += ((ballNow ? 1 : 0) - st.eye) * ease(ballNow ? 20 : 10);
+    const him = v3(foe.body ? foe.body.x : foe.x + s * 0.3, 0.5, foe.z - s * 0.35); // 對手的胸口（R-11 的身體在球拍的左邊）
+    const look = vlerp(him, v3(gb.x, gb.y, gb.z), st.eye); // 眼睛看的地方
     return (st.K = {
       s, fh, hip: toW(hip), hipL: hipLw, hipR: hipRw, shL: toW(shL), shR: toW(shR), neck: toW(neck), head: toW(head),
       elR: toW(armR.J), handR: toW(handR), elL: toW(armL.J), handL: toW(armL.T), blade: toW(blade),
       kneeL: legL.J, kneeR: legR.J, ankL: legL.T, ankR: legR.T,
+      look, glance: clamp((look.x - toW(hip).x) * 5, -3.5, 3.5), // glance：2D 的立繪頭不會轉，只有眼睛往那邊看（公分，往畫面右邊是正的）
       hb, hold: st.hold, poleR: W(st.bR), poleL: W(st.bL), // 3D 畫面用：正反手轉到哪裡、拿著球的程度、手肘往哪邊凸
-      dirs: { toeL: dir(sq ? 0 : L(0.05, -0.25)), toeR: dir(sq ? 0 : L(0.6, 0.3)), face: W(vnorm(vadd(v3(now3.face.x * m, now3.face.y * m, now3.face.z * m), v3(0, -0.15, -1), 1 - m))) }, // 方向（不是位置）：腳尖、拍面（沒在揮的時候拍面朝前，看得清楚是正手還是反手）
+      dirs: { toeL: ftL.dir, toeR: ftR.dir, face: W(vnorm(vadd(v3(now3.face.x * m, now3.face.y * m, now3.face.z * m), v3(0, -0.15, -1), 1 - m))) }, // 方向（不是位置）：腳尖、拍面（沒在揮的時候拍面朝前，看得清楚是正手還是反手）
     });
   }
   // 粗線段（四肢）：寬度是公尺，照遠近換成像素
@@ -1190,7 +1327,7 @@ button { font: inherit; color: inherit; }
     ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(C.x, C.y, Math.max(1, ex), Math.max(1, ey), 0, 0, Math.PI * 2); ctx.fill();
     // 火柴人：脊椎、肩線、骨盆、手腳都是線段；先畫一次深色外框，再畫一次亮色，關節接起來是一整隻。
     // 持拍的手臂最後單獨畫，才不會跟身體糊在一起，看得清楚在做什麼動作
-    const toeL = vadd(K.ankL, K.dirs.toeL, 0.11), toeR = vadd(K.ankR, K.dirs.toeR, 0.11);
+    const toe = (a, d) => v3(a.x + d.x * 0.11, top ? fy(FLOOR + 0.03) : a.y - 0.04 + d.y * 0.11, a.z + d.z * 0.11);
     const H = proj(K.hip.x, K.hip.y, K.hip.z), lw = Math.max(2.5, 0.04 * H.s);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const sticks = (lines) => {
@@ -1201,7 +1338,7 @@ button { font: inherit; color: inherit; }
     };
     sticks([
       [K.hip, K.neck], [K.shL, K.shR], [K.hipL, K.hipR],
-      [K.hipL, K.kneeL, K.ankL, v3(toeL.x, fy(FLOOR + 0.03), toeL.z)], [K.hipR, K.kneeR, K.ankR, v3(toeR.x, fy(FLOOR + 0.03), toeR.z)],
+      [K.hipL, K.kneeL, K.ankL, toe(K.ankL, K.dirs.toeL)], [K.hipR, K.kneeR, K.ankR, toe(K.ankR, K.dirs.toeR)],
       [K.shL, K.elL, K.handL],
     ]);
     // 頭：圓形，外框同樣深色
@@ -1265,16 +1402,16 @@ button { font: inherit; color: inherit; }
     const live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
     const st = {
       t: now, bob: 0, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120,
-      look: clamp((game.ball.x - K.hip.x) * -5, -3.5, 3.5), serving: false, freeSide: 1, freeHand: null, reduced, k: sx * dpr,
+      look: K.glance, serving: false, freeSide: 1, freeHand: null, reduced, k: sx * dpr,
     };
     const parts = [];
     const add = (at, f, under) => parts.push({ d: camDist(at) + (under ? 9 : 0), f }); // under：一定先畫（在衣服底下）
-    for (const [hp, kn, an] of [[K.hipL, K.kneeL, K.ankL], [K.hipR, K.kneeR, K.ankR]]) {
+    for (const [hp, kn, an, dir] of [[K.hipL, K.kneeL, K.ankL, K.dirs.toeL], [K.hipR, K.kneeR, K.ankR, K.dirs.toeR]]) {
       add(kn, () => {
         limb(hp, kn, 0.12, skinT); limb(kn, an, 0.1, skinT);
         limb(vlerp(an, kn, 0.2), an, 0.105, sockT);
-        const toe = vadd(an, K.dirs.toeL, 0.12), heel = vadd(an, K.dirs.toeL, -0.04);
-        limb(v3(heel.x, FLOOR + 0.03, heel.z), v3(toe.x, FLOOR + 0.03, toe.z), 0.1, shoeT);
+        const sole = vadd(an, v3(0, -0.04, 0)); // 鞋子跟著腳：抬起來、腳跟離地都看得到
+        limb(vadd(sole, dir, -0.04), vadd(sole, dir, 0.12), 0.1, shoeT);
       }, true);
     }
     // 上半身（立繪）：先畫褲裙，再畫頭髮、上衣、臉。遠近看軀幹中間（上身前傾，用脖子比的話，胸前的手會被當成在後面）
@@ -1636,13 +1773,13 @@ button { font: inherit; color: inherit; }
     if (d3.slow >= 3 && game.phase !== 'rally' && game.phase !== 'serve') { fail3d('這台裝置跑 3D 太慢，已經換回原本的畫面。', true); return; }
     if (avg > 22 && d3.q < QUALITY.length - 1 && d3.tries < 9) { d3.from = avg; d3.q++; size3d(); }
   }
-  // 一個人：姿勢（playerPose）→ 骨頭的位置，頭看著球，會飄的頭髮跟著晃
+  // 一個人：姿勢（playerPose）→ 骨頭的位置，頭和眼睛看著 K.look，會飄的頭髮跟著晃
   function person3d(p, id, now, dt, o) {
-    const V = d3.view, K = playerPose(p, now), b = game.ball;
+    const V = d3.view, K = playerPose(p, now);
     let B = d3.bodies.get(p);
     if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), tex: B ? B.tex : V.makeFace() }; d3.bodies.set(p, B); }
-    const r = V3.poseBones(V.rig, K, { look: [b.x, b.y, b.z], yaw: o.yaw, tilt: o.tilt, hb: K.hb, hold: K.hold, eye: o.flat ? null : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * 10) }, B.M);
-    B.M = r.M;
+    const r = V3.poseBones(V.rig, K, { look: [K.look.x, K.look.y, K.look.z], yaw: GAZE.yaw, tilt: GAZE.tilt, down: GAZE.down, hb: K.hb, hold: K.hold, eye: o.flat ? null : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * GAZE.rate) }, B.M);
+    B.M = r.M; o.face.look = r.look;
     V3.stepChains(B.chains, B.M, dt, now, reduced);
     return Object.assign({ skin: id, M: B.M, hand: r.hand, tex: B.tex, K }, o);
   }
@@ -1687,10 +1824,10 @@ button { font: inherit; color: inherit; }
   }
   function opp3d(now, dt) {
     const r = game.robot, live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';
-    const face = { t: now, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120, look: clamp((game.ball.x - oppRig.x) * -5, -3.5, 3.5), reduced };
-    return person3d(oppRig, d3.skin, now, dt, { yaw: 35, tilt: 14, line: 1.25, face });
+    const face = { t: now, mood: r.mood, focus: live, blink: !reduced && now % 3600 < 120, look: 0, reduced };
+    return person3d(oppRig, d3.skin, now, dt, { line: 1.25, face });
   }
-  const me3d = (now, dt) => person3d(game.pad, 'player', now, dt, { yaw: 50, tilt: 14, line: 1.25, ghost: 0.7, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
+  const me3d = (now, dt) => person3d(game.pad, 'player', now, dt, { line: 1.25, ghost: 0.7, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
   function ball3d(dt) { const b = game.ball, spn = ballSpin(b); return { at: [b.x, b.y, b.z], spin: spinMatrix(spn, b, dt), col: spn && spn.col, col2: spn && spn.mix }; }
   // 畫一格 3D。回傳 false：顯示卡罷工了，這一格改畫 2D
   function render3d(now, dt, jx, jy) {
@@ -1699,7 +1836,7 @@ button { font: inherit; color: inherit; }
     if (top) {
       const flat = [0.15, 0.35]; // 俯視：高度往拍子高度壓扁，跟 drawPlayer 一樣
       for (const [p, key] of [[game.pad, 'player'], [game.pad2, 'player2']]) {
-        const o = person3d(p, 'player', now, dt, { key, colors: key === 'player' ? null : V.colors('player2'), flat, yaw: 30, line: 1.2, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
+        const o = person3d(p, 'player', now, dt, { key, colors: key === 'player' ? null : V.colors('player2'), flat, line: 1.2, face: { t: now, mood: 'idle', focus: true, blink: false, look: 0, reduced } });
         const K = o.K; for (const k of Object.keys(K)) if (K[k] && typeof K[k] === 'object' && k !== 'dirs' && k !== 'poleR' && k !== 'poleL') K[k] = v3(K[k].x, 0.15 + (K[k].y - 0.15) * 0.35, K[k].z);
         poseOf.get(p).K = K; o.hand = null; // 俯視的球拍用 drawPaddleTop 畫，比較大、比較好認
         people.push(o);

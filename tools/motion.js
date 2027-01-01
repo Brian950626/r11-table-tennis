@@ -1,7 +1,7 @@
 // 動作檢視（開發工具）：重複播放一個動作，從背後、側面、正面看，做動作的時候用。一般玩家打開遊戲不會下載這個檔案。
 //
 // 用法：index.html?motion=<動作>&who=<p|r>&skin=<造型>（畫面下方的面板也可以切換）
-//   motion：下面 ACTIONS 的 id（idle、step、fh、bh、smash、chop、block、serve、win、lose，還有 rally 對打）
+//   motion：下面 ACTIONS 的 id（idle、hop、step、fh、bh、smash、chop、block、serve、win、lose，還有 rally 對打）
 //   who：p 玩家、r R-11　　skin：造型的 id（classic、sakura…）
 //   view：back 背後、side 側面（持拍手那一邊）、front 正面、game 比賽時的鏡頭　　speed：1、0.5、0.25、0（停住）
 //   ui=0：不顯示面板　bare=1：只畫人，沒有球、球桌和地上的線（都是 filmstrip.py 拍圖用）
@@ -17,11 +17,12 @@
 
   // 餵的球：落在離網 land 公尺，飛 tf 秒（遊戲時間）；top 是上旋
   const MID = { land: 0.8, tf: 0.45 }, HIGH = { land: 0.8, tf: 0.62 }, FAST = { land: 0.95, tf: 0.3, top: 0.8 };
-  // kind：hit 擊球、serve 發球、point 打到得分、idle 站著、step 左右跑、rally 對打
+  // kind：hit 擊球、serve 發球、point 打到得分、idle 站著、hop 對方擊球時墊步、step 左右跑、rally 對打
   // x：球來的左右位置（自己的視角，正的是持拍手那邊）　secs：一輪幾秒　span：畫面要拍到幾公尺寬
   // mix：玩家怎麼揮（bot.js）　diff：R-11 怎麼打（engine.js 的 DIFFS）　todo：還沒有做動作　note：現在的樣子，面板上會顯示
   const ACTIONS = [
-    { id: 'idle', name: '站著等', kind: 'idle', secs: 3, todo: true, note: '現在站著完全不動' },
+    { id: 'idle', name: '站著等', kind: 'idle', secs: 3 },
+    { id: 'hop', name: '分腿墊步', kind: 'hop', x: 0.1, ball: MID, secs: 3.2, mix: {}, diff: {} },
     { id: 'step', name: '換位移動', kind: 'step', secs: 2.8, span: 2.8 },
     { id: 'fh', name: '正手拉', kind: 'hit', x: 0.2, ball: MID, mix: { loop: 1 }, diff: { attack: 1 } },
     { id: 'bh', name: '反手拉', kind: 'hit', x: -0.55, ball: MID, mix: { loop: 1 }, diff: { attack: 1 } },
@@ -29,8 +30,8 @@
     { id: 'chop', name: '下旋', kind: 'hit', x: 0.2, ball: MID, mix: { chop: 1 }, diff: { spin: 1 }, note: '現在身體跟正手拉一樣，只有拍子從上往下切' },
     { id: 'block', name: '擋球', kind: 'hit', x: 0.1, ball: FAST, force: true, note: '現在身體跟正手拉一樣，只是收拍很短', noteR: '現在身體跟正手拉一樣，只是收拍很短。R-11 比賽中不會擋球，連線對手才會' },
     { id: 'serve', name: '發球', kind: 'serve', secs: 3.6, note: '球有拋，但手一直跟著球，看起來沒拋；揮拍跟正手拉一樣' },
-    { id: 'win', name: '得分', kind: 'point', win: true, secs: 4.8, span: 2.5, todo: true, note: '現在沒有任何反應', noteR: '現在只有表情會變，身體不動' },
-    { id: 'lose', name: '失分', kind: 'point', win: false, secs: 4.8, todo: true, note: '現在沒有任何反應', noteR: '現在只有表情會變，身體不動' },
+    { id: 'win', name: '得分', kind: 'point', win: true, secs: 4.8, span: 2.5, todo: true, note: '現在只有待機的晃動，沒有反應', noteR: '現在只有表情會變，身體只有待機的晃動' },
+    { id: 'lose', name: '失分', kind: 'point', win: false, secs: 4.8, todo: true, note: '現在只有待機的晃動，沒有反應', noteR: '現在只有表情會變，身體只有待機的晃動' },
     { id: 'rally', name: '對打', kind: 'rally', span: 2.8 },
   ];
   const SMASH = ACTIONS.find((a) => a.id === 'smash'); // 得分、失分都是一記扣殺，對面接不到
@@ -52,20 +53,20 @@
   }
 
   // 一個動作。每一格：先 step(dt)，再 E.update(game, dt)，算姿勢之前 look(lastStroke)
-  //   game 這一局　loop 第幾輪（第 0 輪是暖身：人剛從原地開始）　t 這一輪過了幾秒　since 離重點（擊球、得分、起跑）幾秒，還沒到是 null
+  //   game 這一局　loop 第幾輪（第 0 輪是暖身：人剛從原地開始）　t 這一輪過了幾秒　since 離重點（擊球、得分、起跑；墊步是對方擊球）幾秒，還沒到是 null
   function create(id, who, opts) {
     const o = Object.assign({ diff: 'normal', style: 'classic', seed: 1 }, opts), A = ACTIONS.find((a) => a.id === id) || ACTIONS.find((a) => a.id === 'fh');
     const me = who === 'r' ? 'r' : 'p', s = me === 'p' ? 1 : -1, K = A.kind, rally = K === 'rally', secs = A.secs || 3.2;
-    const shot = K === 'hit' ? A : K === 'point' ? SMASH : null, hitter = K === 'point' && !A.win ? other(me) : me; // 誰打這一球
+    const shot = K === 'hit' || K === 'hop' ? A : K === 'point' ? SMASH : null, hitter = K === 'hop' || K === 'point' && !A.win ? other(me) : me; // 誰打這一球
     const rnd = rally ? seeded(o.seed) : () => 0.5; // 固定的亂數，每一輪、每次打開都一樣
     const g = E.createGame(o.diff, { rng: rnd, style: rally ? o.style : 'classic', first: K === 'serve' ? me : K === 'idle' ? other(me) : 'p' });
     if (!rally) g.diff = Object.assign({}, g.diff, PLAIN, shot && shot.diff, K === 'point' ? { rSpeed: hitter === 'r' ? g.diff.rSpeed : 0.15 } : null);
     const bot = rally ? Bot.create({ rng: rnd, mix: { smash: 0.12, chop: 0.06, loop: 0.35, far: 0.25 } })
-      : shot && hitter === 'p' ? Bot.create({ rng: rnd, mix: Object.assign({ smash: 0, chop: 0, loop: 0, far: 0 }, shot.mix) }) : null;
+      : shot && (hitter === 'p' || K === 'hop') ? Bot.create({ rng: rnd, mix: Object.assign({ smash: 0, chop: 0, loop: 0, far: 0 }, shot.mix) }) : null;
     // 玩家站的地方：要打球就站在球來的位置；R-11 得分時站遠一點，才接不到
     const home = { x: shot && hitter === 'p' ? shot.x : K === 'point' ? -0.45 : 0, z: E.PAD.restZ }, aim = { x: home.x, z: home.z };
     const mid = me === 'p' ? home.x : hitter === 'r' && shot ? shot.x / 2 : 0;
-    let n0 = 0;
+    let n0 = 0, n1 = 0; // 這一輪開始時打了幾下：重點是誰擊球、被看的人
     const m = {
       id: A.id, who: me, game: g, loop: 0, t: 0, since: null, type: A.force && me === 'r' ? A.id : null, secs: rally ? Infinity : secs, span: A.span || 2,
       center: [s * (0.55 * mid - 0.1 + MID_X), s * (E.PAD.restZ + E.BODY.back + MID_Z)], follow: rally, // 轉台的中心（世界座標 x、z）；對打時跟著人走
@@ -75,7 +76,7 @@
         if (m.t >= m.secs) { m.loop++; begin(); }
         if (K === 'serve' && me === 'p' && m.t >= 0.8) E.serve(g);
         if (K === 'step') run();
-        if ((K === 'hit' || K === 'serve') && g.totalHits[me] > n0 && (g.phase === 'rally' || g.phase === 'serve')) { // 打完了：對面站著不動，球過網後這一球就結束
+        if ((K === 'hit' || K === 'serve' || K === 'hop') && g.totalHits[me] > (K === 'hop' ? n1 : n0) && (g.phase === 'rally' || g.phase === 'serve')) { // 打完了：對面站著不動，球過網後這一球就結束
           if (me === 'p') g.robot.plan = null; else g.hint = g.sweet = null;
           if (s * g.ball.z < 0) { g.phase = 'dead'; g.timer = 1e9; }
         }
@@ -84,7 +85,7 @@
       },
       look(last) {
         if (m.type && last) last[me] = m.type;
-        const n = K === 'point' ? g.score.p + g.score.r : g.totalHits[me];
+        const n = K === 'point' ? g.score.p + g.score.r : g.totalHits[K === 'hop' ? hitter : me];
         if (K === 'idle') m.since = m.t;
         else if (K === 'step') m.since = m.t >= MOVE.at ? m.t - MOVE.at : null;
         else if (n > n0) { if (m.at === null || rally) m.at = m.t; if (rally) n0 = n; }
@@ -95,7 +96,7 @@
     function begin() {
       m.t = 0; m.since = m.at = null;
       if (K === 'idle' && m.loop || rally) return;
-      g.score.p = g.score.r = 0; n0 = K === 'point' ? 0 : g.totalHits[me];
+      g.score.p = g.score.r = 0; n0 = K === 'point' ? 0 : g.totalHits[K === 'hop' ? hitter : me]; n1 = g.totalHits[me];
       if (K === 'serve' || K === 'idle') { E._test.resetForServe(g); g.timer = K === 'serve' ? 0.8 : 1e9; }
       else if (shot) feed(g, hitter, shot.x, shot.ball);
       else { Object.assign(g, { phase: 'rally', hitter: 'p', hint: null, sweet: null }); g.robot.plan = null; } // 輪到 R-11 接球時它才會跑
@@ -121,7 +122,7 @@
     return m;
   }
 
-  // 排練：不畫畫面，算出第 loop 輪的重點（擊球、得分、起跑）在第幾格。filmstrip.py 用它對時間；算完要再開一次新的才能播
+  // 排練：不畫畫面，算出第 loop 輪的重點（擊球、得分、起跑、對方擊球）在第幾格。filmstrip.py 用它對時間；算完要再開一次新的才能播
   function rehearse(id, who, dt, loop, opts) {
     const m = create(id, who, opts);
     for (let i = 1; i < 6000; i++) {
