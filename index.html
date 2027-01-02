@@ -1825,14 +1825,14 @@ button { font: inherit; color: inherit; }
   // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
   const V3 = window.R11View3D || null;
   // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
-  const MODELS = { base: '4100e601', player: '6c8d520c', classic: '17f2e2f9', sakura: '7e410a04', blaze: '655a6b00', neko: 'a26b809d', kage: 'db4de83b', shizuka: 'e40d8234', kaze: 'd43aa652', nemu: '913d9ae8' };
+  const MODELS = { base: '4100e601', player: '6c8d520c', classic: '17f2e2f9', sakura: '7e410a04', blaze: '655a6b00', neko: 'a26b809d', kage: 'db4de83b', shizuka: 'e40d8234', kaze: 'd43aa652', nemu: '913d9ae8', thumbs: '4f7e085e' };
   const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
   try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
   const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度
   function loadModel(id) {
     return d3.packs[id] || (d3.packs[id] = new Promise((ok, no) => {
       const el = document.createElement('script');
-      el.src = `models/${id}.js?v=${MODELS[id]}`; el.async = true;
+      el.src = `models/${id}.js?v=${MODELS[id]}`; el.async = true; if (id === 'thumbs') el.fetchPriority = 'high'; // 選單的小圖一打開就看得到，比模型先下載
       const bad = () => { delete d3.packs[id]; el.remove(); no(new Error('models/' + id)); }; // 下次再試會重新下載
       el.onload = () => { const m = window.R11Models && window.R11Models[id]; if (m) ok(m); else bad(); }; // 拿到的可能不是模型（例如 Wi-Fi 的登入頁）
       el.onerror = bad;
@@ -2578,8 +2578,22 @@ button { font: inherit; color: inherit; }
     if (save) { try { localStorage.setItem('r11-vibe', on ? '1' : '0'); } catch (e) { /* ignore */ } }
   }
   // ---------------- skin pickers ----------------
-  const pickers = [];
+  // 小圖跟比賽時看到的是同一個樣子：3D 畫面開著時用拍好的 3D 人物（models/thumbs.js，tools/thumbs.py 拍的），關掉或下載失敗時用 skins.js 畫
+  const pickers = [], shots = { asked: 0, bad: false, all: null }; // asked：什麼時候開始下載（毫秒），0 是還沒開始；all：每個造型的三張圖（平常、眨眼、開心）
   let thumbHappy = null;
+  function loadShots(now) {
+    shots.asked = Math.max(1, now); shots.bad = false;
+    loadModel('thumbs').then((T) => Promise.all(Object.keys(T.pics).map((id) => new Promise((done, no) => {
+      const im = new Image(), [l, t, w, h] = T.face;
+      im.onload = () => done([id, [0, 1, 2].map((n) => { // 眨眼和開心只存了臉，貼到平常那一張上面
+        const c2 = document.createElement('canvas'); c2.width = T.w; c2.height = T.h;
+        const x = c2.getContext('2d'); x.drawImage(im, 0, 0, T.w, T.h, 0, 0, T.w, T.h);
+        if (n) { x.clearRect(l, t, w, h); x.drawImage(im, T.w, (n - 1) * h, w, h, l, t, w, h); }
+        return c2;
+      })]);
+      im.onerror = no; im.src = T.pics[id];
+    }))).then((list) => { shots.size = T; shots.all = Object.fromEntries(list); })).catch(() => { shots.bad = true; });
+  }
   function buildPicker(boxId, descId) {
     const box = $(boxId), items = [];
     for (const sk of SK.list) {
@@ -2609,21 +2623,33 @@ button { font: inherit; color: inherit; }
     }
   }
   function drawThumbs(now) {
+    if (!d3.want && shots.bad) shots.asked = 0; // 下載失敗過：下次打開 3D 畫面時再試一次
     for (const p of pickers) {
       if (p.overlay.hidden) continue;
+      if (d3.want && !shots.asked) loadShots(now);
+      if (d3.want && !shots.all && !shots.bad && now - shots.asked < 2500) continue; // 還在下載：先空著，不要先閃一下 2D 的樣子；等太久才先用 2D
       p.items.forEach((it, i) => {
         const c2 = it.cv, w = c2.clientWidth, h = c2.clientHeight;
         if (!w || !h) return;
         const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
         if (c2.width !== pw || c2.height !== ph) { c2.width = pw; c2.height = ph; }
-        const x = c2.getContext('2d'), k = ph / 112;
-        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, pw, ph);
-        x.setTransform(k, 0, 0, k, pw / 2, 102 * k);
-        const happy = thumbHappy && thumbHappy.id === it.sk.id && now < thumbHappy.until;
-        SK.draw(x, it.sk, {
+        const x = c2.getContext('2d'), happy = thumbHappy && thumbHappy.id === it.sk.id && now < thumbHappy.until;
+        const st = {
           t: now + i * 900, bob: reduced ? 0 : Math.sin(now / 430 + i) * 0.8, mood: happy ? 'happy' : 'idle', focus: false,
-          blink: !reduced && (now + i * 730) % 3600 < 120, look: 0, serving: false, freeSide: -1, freeHand: null, reduced, k,
-        }, { bust: true });
+          blink: !reduced && (now + i * 730) % 3600 < 120, look: 0, serving: false, freeSide: -1, freeHand: null, reduced,
+        };
+        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, pw, ph);
+        const pic = d3.want && shots.all && shots.all[it.sk.id];
+        if (pic) {
+          const T = shots.size, k = Math.max(pw / T.w, ph / T.view), [hx, hy, u] = T.head;
+          x.setTransform(k, 0, 0, k, (pw - T.w * k) / 2, -st.bob * ph / 112); x.imageSmoothingQuality = 'high';
+          x.drawImage(pic[happy ? 2 : st.blink ? 1 : 0], 0, 0);
+          x.translate(hx, hy + 66 * u); x.scale(u, u); SK.drawMood(x, it.sk, st); // 閃光、「z」畫在頭旁邊，跟比賽時一樣
+          return;
+        }
+        const k = ph / 112; st.k = k;
+        x.setTransform(k, 0, 0, k, pw / 2, 102 * k);
+        SK.draw(x, it.sk, st, { bust: true });
       });
     }
   }

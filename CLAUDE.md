@@ -13,6 +13,7 @@
 - 看動作：打開 `index.html?motion=fh&who=r&skin=sakura`（動作檢視：重複播放一個動作，可以切換背後、側面、正面和慢動作；動作的名字寫在 `tools/motion.js` 的 `ACTIONS`）
 - 拍連續動作圖：`python tools/filmstrip.py fh`，改之前和改之後對照加 `--vs main`，重拍現況圖用 `--current`；要先裝的東西和其他用法寫在檔案最上面，圖存在 `refs/`（不上傳）
 - 重做 3D 模型（只有改了 `models/*.py` 才需要）：`python models/build.py [造型]`，再跑 `node cache.test.js --fix`；要先裝的東西寫在 `models/build.py` 最上面
+- 重拍選單的對手小圖（改了造型的模型就要）：`python tools/thumbs.py`，再跑 `node cache.test.js --fix`；要先裝的東西跟 `tools/filmstrip.py` 一樣
 - 比較數據：`npm run compare`（或 `node compare.js --save base.json`，改完再 `node compare.js --vs base.json` 並排比較）
 
 ## 檔案分工
@@ -27,13 +28,14 @@
 | `online.js` | 連線對戰的資料（掛在 `window.R11Online`）：房主的快照、轉成加入者視角、檢查對方送來的資料。**不能碰 DOM 也不碰網路**，`online.test.js` 會直接 `require` 它 |
 | `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）、新版本提醒；CSS 和主程式都在這個檔案裡 |
 | `view3d.js` | 3D 畫面：用 WebGL2 把 `models/` 的模型畫出來（掛在 `window.R11View3D`）。前半（鏡頭、骨架、會飄的頭髮）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；後半的 `create()` 才用到畫布 |
-| `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍，`player.js` 是玩家（玩家 2 只換顏色），每個造型一個檔案，選到才下載 |
+| `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍，`player.js` 是玩家（玩家 2 只換顏色），每個造型一個檔案，選到才下載。`thumbs.js` 是選單的對手小圖，`tools/thumbs.py` 拍的 |
 | `models/*.py` | 做模型的程式（Blender 的 `bpy`）。人物：`cast.py` 玩家和每個造型的樣子（顏色、臉、頭髮、衣服、配件）、`vroid.py` 底模轉成遊戲的站姿和骨架、`drawn.py` 貼圖和臉、`locks.py` 頭髮、`tops.py` 上衣、`outfit.py` 皮膚、褲裙、襪子、鞋子、`people.py` 共用的骨架和調色盤。其他：`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js` |
 | `cheer.js` | 得分和失分的演出（掛在 `window.R11Cheer`）：每個造型和玩家的動作表 `SHOWS`、時間軸，還有推近、結束畫面、大字位置的計算。**不能碰 DOM**，`cheer.test.js` 會直接 `require` 它 |
 | `tools/motion.js` | 動作檢視（掛在 `window.R11Motion`）。前半（`create`、`rehearse`）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；只有網址有 `?motion` 才下載 |
 | `tools/filmstrip.py` | 用 Playwright 凍結時間、一格一格拍動作檢視或觀戰模式，拼成連續動作圖 |
+| `tools/thumbs.py` | 用 3D 模型拍選單的對手小圖（平常、眨眼、開心），寫成 `models/thumbs.js`。怎麼站、拍多近寫在 `POSE`，每個人都用同一組 |
 | `MOTION.md` | 動作哪裡不自然：哪張圖的第幾格、量到的數字、哪個任務要處理 |
-| `*.test.js` | 規則、旋轉、自動對打、造型、成績紀錄、連線、3D 畫面（和動作檢視）、得分和失分的演出、快取版本號（和新版本提醒）九組測試 |
+| `*.test.js` | 規則、旋轉、自動對打、造型（和選單小圖）、成績紀錄、連線、3D 畫面（和動作檢視）、得分和失分的演出、快取版本號（和新版本提醒）九組測試 |
 | `.github/workflows/test.yml` | push 到 `main` 和每個 Pull Request 都會自動跑 `npm test` |
 
 ## 座標
@@ -80,7 +82,8 @@
 
 - 選單的「3D 畫面」（`localStorage` 的 `r11-3d`，預設開）只換「怎麼畫」：物理、操控、鏡頭（`proj`）、姿勢（`playerPose`）都跟 2D 共用，兩邊會一起變。3D 畫在下面的 `#gl`，準星、落點圈、火花、表情效果照樣畫在上面的 `#cv`，所以 3D 的鏡頭要跟 `proj()` 一模一樣（`view3d.test.js` 會檢查）。
 - **原本的 2D 畫面要留著**：模型下載好之前、瀏覽器不支援 WebGL2、下載失敗、顯示環境一直中斷（`lost3d`，手機切到別的 App 再回來很常見，前三次會自己重開）、這台裝置太慢（`watch3d` 先降解析度，還是不到 24 格就換回 2D 並記住）都會用到，使用者也可以自己關。新功能兩種畫面都要做、都要看過。
-- 改 `drawOpponent`、`drawPlayer` 或 `skins.js` 的頭髮衣服只影響 2D（和選單的小圖），3D 的在 `models/cast.py`，連臉也是模型自己的；只有閃光、冒汗、「z」兩邊共用，用 `skins.js` 的 `drawMood` 畫在旁邊。
+- 選單的對手小圖（`drawThumbs`）跟比賽看到的要是同一個樣子：3D 開著時用 `models/thumbs.js` 拍好的 3D 人物，關掉或下載失敗時用 `skins.js` 畫。模型改了沒有重拍，`cache.test.js` 不會過。
+- 改 `drawOpponent`、`drawPlayer` 或 `skins.js` 的頭髮衣服只影響 2D（和關掉 3D 時的選單小圖），3D 的在 `models/cast.py`，連臉也是模型自己的；只有閃光、冒汗、「z」兩邊共用，用 `skins.js` 的 `drawMood` 畫在旁邊。
 - 玩家和每個造型都要有 3D 模型（`cache.test.js` 會檢查）。三角形數量和檔案大小的上限在 `view3d.test.js` 的 `LIMIT`（不要調高），手機才跑得動。櫻、眠、影已經很接近三角形的上限，要加東西得先從別的地方省。
 - 骨頭的順序在 `models/people.py` 和 `view3d.js` 的 `BONES` 各寫一份，要一樣。馬尾、辮子、圍巾、尾巴用 `chain()` 另外加：`bend` 是最多甩幾度（太大會繞到脖子前面），「減少動態效果」時不晃。左手有張開的和握拳的兩隻（`FISTL`），照姿勢只顯示一隻。
 - 看得到球最重要：玩家擋住球桌的部分會變透明（`view3d.js` 的 `GHOST`、`render3d` 的 `ghost`），球過網後一定蓋在玩家上面（`ball.over`）。
