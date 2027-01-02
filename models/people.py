@@ -536,6 +536,18 @@ class Hair:
         edge = on_head(az, low, -0.004)
         return self.put(loft([on_head(az, np.full(K, 88.0), lift)] + rings + [edge], 'round', None, pal=self.front if pal is None else pal))
 
+    def nape(self, pal=None, out=0.004):
+        """頭皮那層以下、到脖子的後腦。低頭的時候頭髮跟著頭翻起來，從背後看才不會露出一大塊沒有頭髮的皮膚。
+        前緣在耳朵後面，直直往下到脖子：從正面看不到，從側面看也不會像鬍子"""
+        def behind(v, n):
+            q = v - HC
+            edge = q[:, 2] - lerp(-0.016, 0.034, smoothstep(-0.062, -0.030, q[:, 1]))  # 耳朵的高度要退到耳朵後面
+            return np.minimum(edge, np.minimum(0.004 - q[:, 1], q[:, 1] + 0.126))
+
+        p = split(head_mesh(), behind)[0]
+        p.v = p.v + p.n * (out * smoothstep(0, 0.010, behind(p.v, p.n)) - 0.001)[:, None]  # 邊緣貼回皮膚
+        return self.put(p.color(self.back if pal is None else pal))
+
     def curtain(self, az0, az1, drop, lift=0.012, th=0.014, flare=0.0, top=62, cols=19, N=10, pal=None, zig=0.0, teeth=6):
         """後面整片的長髮：有厚度的一片，下緣可以是鋸齒"""
         rings = []

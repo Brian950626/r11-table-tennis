@@ -91,6 +91,7 @@
   - 膠皮是不吃光影的純色（`models/arena.py` 的 `PLAIN`），一直看得出是紅面還是黑面；自己的球拍邊緣是亮的（`uTape`）。2D 也一樣（`drawBlade` 的 `own`、`PL.tape`）：從背後看多半是黑面，沒有亮邊會跟深色地板混在一起，角落又更暗。`view3d.test.js` 會檢查邊框跟地板、球桌、膠皮的對比。看到的是紅面還是黑面，明顯轉過去才換（3D 的 `showPaddle`、2D 的 `bladeSide`），揮拍時才不會閃來閃去。
 - 畫面上的球拍不會沉進球桌（`playerPose` 裡 `T.y` 的下限，2D 也一樣），引擎裡球拍的高度不影響擊球判定。`view3d.test.js` 會真的打幾局，每一格檢查 `playerPose`。
 - 舉手時袖子要整個跟著手臂：衣服上的點比較靠近袖子還是身體，由 `models/people.py` 的 `near` 決定，不然袖口會被撕開（`view3d.test.js` 會檢查）。改衣服要看舉手的動作（`?motion=great`）。
+- 玩家都是從背後看的，低頭時頭髮跟著頭翻起來：後腦到脖子也要有頭髮（`models/people.py` 的 `Hair.nape()`，`view3d.test.js` 會檢查），不然看起來像一張沒有五官的臉。
 - 角色像高中生，衣服維持一般運動服：裙子裡面一定要有短褲（`under_shorts`）。
 - `index.html` 裡 `sp`、`cp`、`f`、`cx0`、`cy0` 是鏡頭的變數，畫面的程式不要用同名的區域變數蓋掉。
 

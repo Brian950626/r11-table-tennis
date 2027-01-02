@@ -69,6 +69,26 @@ for (const [id, name, m] of people) {
   }
   ok(n >= 8 && least > 0.95, `${name}：袖子整圈跟著手臂，舉手時不會破掉（最少 ${(least * 100).toFixed(0)}%）`);
 }
+{
+  // 玩家都是從背後看的。失分低頭時頭髮跟著頭翻起來，後腦到脖子沒有頭髮的話，看起來會像一張沒有五官的臉。
+  // 從頭的正後方、比頭低 e 度的地方看過去，一格 3 公釐，最靠近鏡頭的是什麼：1 頭髮和頭帶、2 皮膚（頭的顏色，第 1 色）、3 脖子和耳朵
+  const m = base.player, body = base[m.base], bare = (e) => {
+    const s = Math.sin(e * Math.PI / 180), c = Math.cos(e * Math.PI / 180), N = 110, near = new Float32Array(N * N).fill(-9), hit = new Uint8Array(N * N), cell = (v) => Math.floor(v / 0.003 + N / 2);
+    for (const M of [body, m]) {
+      const P = [], head = []; for (let i = 0; i < M.n; i++) { const [x, y, z] = [0, 1, 2].map((j) => M.min[j] + M.pos[i * 3 + j] / 65535 * M.size[j] - [0, 1.695, -0.02][j]); P.push([x, y * c + z * s, z * c - y * s]); head.push([0, 1, 2, 3].some((k) => M.bone[i * 4 + k] === V.ID.head && M.wt[i * 4 + k] > 60)); }
+      for (let t = 0; t < M.t; t++) {
+        const q = [0, 1, 2].map((k) => M.idx[t * 3 + k]), [A, B, C] = q.map((i) => P[i]), area = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]); if (!q.every((i) => head[i]) || Math.abs(area) < 1e-12) continue;
+        const kind = M === m ? 1 : (M.pal[q[0]] & 31) === 1 ? 2 : 3, lo = (k) => Math.max(0, cell(Math.min(A[k], B[k], C[k]))), hi = (k) => Math.min(N - 1, cell(Math.max(A[k], B[k], C[k])));
+        for (let i = lo(0); i <= hi(0); i++) for (let j = lo(1); j <= hi(1); j++) {
+          const x = (i + 0.5 - N / 2) * 0.003 - A[0], y = (j + 0.5 - N / 2) * 0.003 - A[1], u = (x * (C[1] - A[1]) - (C[0] - A[0]) * y) / area, w = ((B[0] - A[0]) * y - x * (B[1] - A[1])) / area, z = A[2] + u * (B[2] - A[2]) + w * (C[2] - A[2]);
+          if (u >= 0 && w >= 0 && u + w <= 1 && z > near[j * N + i]) { near[j * N + i] = z; hit[j * N + i] = kind; }
+        }
+      }
+    }
+    const n = [0, 0, 0, 0]; for (const k of hit) n[k]++; return n[2] / (n[1] + n[2]);
+  }, [low, lower] = [20, 30].map(bare);
+  ok(low < 0.1 && lower < 0.15, `玩家低頭時，從背後看後腦到脖子都有頭髮（露出的皮膚佔 ${(low * 100).toFixed(0)}%、${(lower * 100).toFixed(0)}%）`);
+}
 for (const id of Object.keys(packs)) {
   const kb = zlib.gzipSync(read(`models/${id}.js`), { level: 9 }).length / 1024, max = id === 'base' ? LIMIT.base : LIMIT.skin;
   ok(kb <= max, `models/${id}.js 下載 ${kb.toFixed(0)} KB（上限 ${max}）`);
