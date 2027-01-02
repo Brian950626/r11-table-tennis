@@ -8,32 +8,11 @@ TAN = ('#fbdcc6', '#dd9f80')
 FONT = None  # build.py 會填進來
 
 
-def base_colors(P, skin, sock, shoe, sole=('#ffffff', '#b9c0d6')):
-    """前五格固定給共用的身體用：皮膚、臉、襪子、鞋子、鞋底"""
-    P.color('skin', *skin, SKIN)
-    P.color('face', *skin, FACE)
-    P.color('sock', *sock)
-    P.color('shoe', *shoe, SHINY)
-    P.color('sole', *sole)
-
-
 def chest_text(P, s, target, x, y, size, pal, back=False):
     t = text(s, size, FONT)
     t.pal = pal
     d = 1 if back else -1
     P.add(stick(t, target, (x, y, 0), (d, 0, 0), (0, 1, 0), 0.0016, 0.022))
-
-
-def stripe_side(rows, grow, wide, lo, hi):
-    """腰側的直條：回傳「在條紋裡面 > 0」的函數"""
-    R = np.array(rows)
-    w = curve(R[:, 0], R[:, 1] + grow)
-
-    def f(v, n):
-        x = np.abs(v[:, 0])
-        inside = x - (w(v[:, 1]) - wide)
-        return np.minimum(np.minimum(inside, hi - v[:, 1]), v[:, 1] - lo)
-    return f
 
 
 def number(P, s, target, y, size, pal, back=False, lift=0.0018):
@@ -42,11 +21,6 @@ def number(P, s, target, y, size, pal, back=False, lift=0.0018):
     t.pal = pal
     d = 1 if back else -1
     P.add(stick(t, target, (0, y, 0), (d, 0, 0), (0, 1, 0), lift, 0.022))
-
-
-def under_shorts(P, pal):
-    """裙子裡面的運動短褲"""
-    shorts(P, pal, pal, hem=0.772, r=0.083, flare=0.002, tris=500)
 
 
 def sticker(P, outline, target, x, y, pal, lift=0.002, turn=0.0, step=0.018, back=False):
@@ -96,7 +70,6 @@ def ribbon_bow(P, pos, out, size, pal, knot, bone=HEAD, up=(0, 1, 0), drop=1.0):
 def player():
     """顏色要能整組換掉（玩家 2），所以球衣的每一塊都是分開的網格，不畫在貼圖上；貼圖只有皺褶"""
     P = Person('player')
-    P.boy = True
     use('M')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -204,7 +177,6 @@ def banded_hair(H, back, band, K=40):
 # 身體和臉用專業的底模（vroid.py），頭髮、衣服、鞋子照角色提示詞重新做
 def classic():
     P = Person('classic')
-    P.boy = False
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
     white = P.color('white', '#fdfeff', '#bcc6e4')
@@ -269,7 +241,6 @@ def bob(H, deep):
 # ---------------- 2. 櫻：粉紅雙馬尾、蝴蝶結、粉紅裙 ----------------
 def sakura():
     P = Person('sakura')
-    P.boy = False
     use('F')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -346,7 +317,6 @@ def twin_tails(P, H, back, bow, knot):
 # ---------------- 3. 焰：珊瑚紅刺蝟頭、火焰下襬 ----------------
 def blaze():
     P = Person('blaze')
-    P.boy = True
     use('M')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -434,16 +404,6 @@ def flame_hair(H, back):
 
 
 # ---------------- 帽T：喵喵和眠共用 ----------------
-def hoodie(P, pal, rib, rows, hem=0.905, r0=0.067, r1=0.053):
-    s, _ = shirt(P, pal, rows, sleeve=0.505, r0=r0, r1=r1, hem=hem, grow=0.010, folds=0.0026, tris=3300)
-    P.add(s)
-    P.add(both(sleeve_ring(rib, 0.514, r1 - 0.0165, 0.036, 0.004, FORER)))
-    P.add(hem_band(rib, rows, hem - 0.020, hem + 0.022, 0.008))
-    # 口袋：深色的邊在下面，主色在上面
-    o = np.array([(-0.082, -0.050), (0.082, -0.050), (0.082, -0.020), (0.056, 0.046), (-0.056, 0.046), (-0.082, -0.020)])
-    sticker(P, o * 1.05, s, 0, 1.030, rib, 0.0022)
-    sticker(P, o * [0.985, 0.97], s, 0, 1.030, pal, 0.0040)
-    return s
 
 
 def strings(P, s, pal, tip, x=0.026, y0=1.450, y1=1.330):
@@ -455,7 +415,6 @@ def strings(P, s, pal, tip, x=0.026, y0=1.450, y1=1.330):
 # ---------------- 4. 喵喵：貓耳帽T、尾巴 ----------------
 def neko():
     P = Person('neko')
-    P.boy = False
     use('F')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -617,7 +576,6 @@ def hood_fringe(H):
 # ---------------- 5. 影：深藍頭髮、紅色長圍巾、運動外套 ----------------
 def kage():
     P = Person('kage')
-    P.boy = True
     use('M')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -738,7 +696,6 @@ def calm_hair(H, back):
 # ---------------- 6. 靜：薰衣草色長辮子、圓框眼鏡 ----------------
 def shizuka():
     P = Person('shizuka')
-    P.boy = False
     use('F')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)
@@ -853,7 +810,6 @@ def side_braid(P, H, back, bow, knot):
 # ---------------- 7. 颯：天藍色短髮、黃色球衣 ----------------
 def kaze():
     P = Person('kaze')
-    P.boy = False
     use('F')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *TAN, SKIN)
@@ -934,7 +890,6 @@ HOODIE_M = [(0.90, 0.184, 0.128, 0.122), (1.00, 0.180, 0.122, 0.118), (1.10, 0.1
 
 def nemu():
     P = Person('nemu')
-    P.boy = True
     use('M')
     stand, sheet = Stand(1.18), Sheet(1024)
     skin = P.color('skin', *FAIR, SKIN)

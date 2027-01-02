@@ -4,10 +4,10 @@
 //   3. 骨頭跟著姿勢走：關節對得準、手腳不會被拉長或壓扁、球拍的紅面朝對的方向、拍面不會側成一條線
 //      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿、兩人共用一台時球拍不會跑出畫面（followCamera），2D 的球拍有一圈看得清楚的邊
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
-//      有自己身體的新人物（models/vroid.py）：手腕、前臂、裙子的骨頭，表情和眼睛
 //   5. 骨頭的順序跟做模型的程式（models/people.py、models/vroid.py）一樣；不支援 WebGL2 時 create() 回傳 null
 //   6. 動作檢視（tools/motion.js）：每個動作真的用引擎打出那一種球、每一輪都一樣；還沒有動作的才標「尚未製作」
 //   7. 活人的樣子：站著等時會動但不發抖、對方擊球時墊步、踩著的腳不會滑、收拍後多過頭一點再穩住、重心在腳上、頭和眼睛跟著球；「減少動態效果」時待機和墊步停掉
+//   8. 每個人自己的身體（models/vroid.py）：手腕、前臂、袖子和身體的接縫、上衣、裙子，會動的臉
 // 執行：node view3d.test.js
 const fs = require('fs');
 const path = require('path');
@@ -39,7 +39,7 @@ if (me.player && me.player2) {
   ok(diff.filter((d, i) => d && seen.has(i)).length >= 5 && mat('player') === 1 && mat('player2') === 1, `玩家 2 的球衣、鞋底、頭髮換成別的顏色，背號只看得到一個（不同的顏色 ${diff.filter(Boolean).length} 種）`);
 }
 
-// own：有自己身體的新人物，才可以用手腕、袖子、裙子那些骨頭
+// own：人物自己的骨架，有的話才可以用手腕、袖子、裙子那些骨頭
 function check(name, m, colors, chains, own) {
   const segs = (chains || []).reduce((s, c) => s + c.joints.length - 1, 0), bones = V.CHAIN0 + segs, bad = [], there = (b) => b < bones || b === V.FISTL || own && b > V.FISTL && b < (own.skirt ? V.MAX_BONES : V.OWN.SK0);
   if (m.n > 65535) bad.push('頂點太多');
@@ -746,11 +746,11 @@ console.log('\n待機、墊步、腳步');
     }
   }
 })();
-// ---------------- 8. 新的人物：自己的身體（models/vroid.py）、手腕、裙子、會動的臉 ----------------
-// 球拍的位置由遊戲決定，跟其他造型一模一樣；手腕、前臂、裙子、表情是新的人物才有的
-console.log('\n新的人物');
+// ---------------- 8. 每個人自己的身體（models/vroid.py）：手腕、接縫、裙子、會動的臉 ----------------
+// 球拍的位置由遊戲決定，每個人都一模一樣；手腕、前臂、裙子、表情照自己的骨架算
+console.log('\n每個人自己的身體');
 (() => {
-  const E = require('./engine.js'), BOT = require('./bot.js'), O = V.OWN, heroes = people.filter((p) => p[2] && p[2].rig), vr = read('models/vroid.py');
+  const E = require('./engine.js'), BOT = require('./bot.js'), O = V.OWN, heroes = people.filter((p) => p[2] && p[2].rig && packs[p[0]][p[0] + '.face']), vr = read('models/vroid.py');
   const names = vr.match(/^(TWR.*) = range\((\d+), (\d+)\)/m) || ['', '', 0, 0], sk = vr.match(/^SK0, SKN = (\d+), (\d+)/m) || [];
   ok(names[1].split(', ').every((n, i) => O[n] === +names[2] + i) && +names[3] === O.SK0 && +sk[1] === O.SK0 && +sk[2] === O.SKN, '手腕、袖子、裙子的骨頭編號跟 models/vroid.py 一樣');
   if (!heroes.length) return;
@@ -827,7 +827,7 @@ console.log('\n新的人物');
         for (let j = 0; j < 10; j++) if (n[j]) worst.thin = Math.min(worst.thin, sum[j] / n[j]);
       }
     }
-    ok(!broken && worst.blade < 1e-6, `${name}：打兩局（${Ks.length} 格），拍面中心跟其他造型在同一個位置（差 ${(worst.blade * 1000).toFixed(1)} 公釐）`);
+    ok(!broken && worst.blade < 1e-6, `${name}：打兩局（${Ks.length} 格），拍面中心跟共用的骨架在同一個位置（差 ${(worst.blade * 1000).toFixed(1)} 公釐）`);
     ok(worst.gap < 0.002, `${name}：肩膀、手肘、手腕都接得起來（最多差 ${(worst.gap * 1000).toFixed(1)} 公釐）`);
     ok(worst.size < 0.15, `${name}：手臂沒有被拉長或壓扁（最多 ${(worst.size * 100).toFixed(1)}%）`);
     ok(worst.twist < 5, `${name}：手腕只會彎，扭轉都在前臂（手腕最多扭 ${worst.twist.toFixed(1)} 度）`);

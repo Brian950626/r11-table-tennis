@@ -11,7 +11,9 @@ def bare(P, stand, pal, sleeve=0.226, hem=0.66, neck=1.290, top=None):
     m = vrm().mesh('Body_00_SKIN', 0)
     x, y = np.abs(m['v'][:, 0]), m['v'][:, 1]
     for mask in ((x > sleeve) & (y > 1.1), (y < hem) & (y > 0.19)):
-        P.add(part(stand(keep(m, mask)), pal, uv=False))
+        p = part(stand(keep(m, mask)), pal, uv=False)
+        p.line = np.where((np.abs(p.v[:, 1] - 0.50) < 0.05) & (p.v[:, 2] > -0.03), 0.25, 1.0)  # 膝蓋後面：彎腿時摺起來的地方，外框線會冒出幾個黑點
+        P.add(p)
     if top is None:
         P.add(part(stand(keep(m, (y > neck) & (x < 0.075))), pal, uv=False))
         return

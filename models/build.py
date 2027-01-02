@@ -155,7 +155,7 @@ def anime(name, P):
     P.add(P.fist)
     f = io.BytesIO()
     P.sheet.im.save(f, 'WEBP', quality=88, method=6, exact=True)
-    out = dict(pack(P.parts), base=None, colors=P.pal, chains=P.chains, rig=P.rig, tex='data:image/webp;base64,' + base64.b64encode(f.getvalue()).decode())
+    out = dict(pack(P.parts), colors=P.pal, chains=P.chains, rig=P.rig, tex='data:image/webp;base64,' + base64.b64encode(f.getvalue()).decode())
     face = dict(pack(F.parts, F.moves), iris=F.iris, eyes=F.eyes)
     for n, m in ((name, out), (name + '.face', face)):
         with open(os.path.join(CACHE, n + '.pkl'), 'wb') as f:
@@ -169,13 +169,18 @@ def anime(name, P):
 
 
 def make(name):
-    import shapes
-    import people
+    """做一樣東西，存進快取：人物在 cast.py，球場、球桌、球拍和遠景在 arena.py"""
     import cast
     import arena
     cast.FONT = arena.FONT = FONT
     os.makedirs(CACHE, exist_ok=True)
-    out = {}
+    if name in cast.CAST:
+        P = cast.CAST[name]()
+        if name == 'player':  # 玩家 2：同一個模型，只換顏色
+            two = [(*cast.PLAYER2.get(n, ()), *P.pal[k][len(cast.PLAYER2.get(n, ())):]) for n, k in P.names.items()]
+            with open(os.path.join(CACHE, 'player2.pkl'), 'wb') as f:
+                pickle.dump({'colors': two}, f)
+        return anime(name, P)
     if name in PROPS:
         M = getattr(arena, name)()
         out = pack(M.parts)
@@ -188,33 +193,6 @@ def make(name):
         else:
             arena.floor_light(png, 24 if fast else 128, 256 if fast else 512)
         out = {'src': picture(png, 78 if name == 'back' else 84)}
-    elif name in ('girl', 'boy'):
-        P = people.Person(name)
-        cast.base_colors(P, cast.FAIR, ('#fff', '#ccc'), ('#fff', '#ccc'))
-        people.body(P, P.names['skin'], boy=name == 'boy')
-        people.socks(P, P.names['sock'])
-        people.shoes(P, P.names['shoe'], P.names['sole'], 1.06 if name == 'boy' else 1.0)
-        shapes.occlusion(P.parts, 0.16, 36)
-        fist = people.hand_fist(P.names['skin'])  # 跟張開的手疊在一起，明暗要分開算
-        shapes.occlusion([fist], 0.16, 36)
-        P.add(fist)
-        out = pack(P.parts)
-    elif name in cast.CAST:
-        P = cast.CAST[name]()
-        if hasattr(P, 'face'):
-            if name == 'player':  # 玩家 2：同一個模型，只換顏色
-                two = [(*cast.PLAYER2.get(n, ()), *P.pal[k][len(cast.PLAYER2.get(n, ())):]) for n, k in P.names.items()]
-                with open(os.path.join(CACHE, 'player2.pkl'), 'wb') as f:
-                    pickle.dump({'colors': two}, f)
-            return anime(name, P)
-        B = people.Person('b')
-        cast.base_colors(B, cast.FAIR, ('#fff', '#ccc'), ('#fff', '#ccc'))
-        people.body(B, 0, boy=P.boy)
-        shapes.occlusion(P.parts, 0.16, 36, extra=B.parts)
-        out = pack(P.parts)
-        out['base'] = 'boy' if P.boy else 'girl'
-        out['colors'] = P.pal
-        out['chains'] = P.chains
     else:
         raise SystemExit('沒有這個模型：' + name)
     with open(os.path.join(CACHE, name + '.pkl'), 'wb') as f:

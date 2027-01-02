@@ -131,11 +131,6 @@ class Part:
         self.pal = pal
         return self
 
-    def outline(self, k):
-        self.line = k
-        return self
-
-
 def vertex_normals(v, t):
     n = np.zeros_like(v)
     fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
@@ -237,28 +232,6 @@ def spline(pts, n):
     return f(np.linspace(0, d[-1], n))
 
 
-def strand(path, w, th, out, pal=0, u=None, K=6, tip=0.0, root=0.55, fat=0.4):
-    """一束頭髮：截面像鏡片（外側鼓、裡面平），尾端收成尖的。
-    w、th：最寬、最厚的地方的一半（公尺）　root：髮根有多寬（比例）　fat：最寬的地方在哪裡（0 髮根～1 髮尾）"""
-    path = np.asarray(path, float)
-    N = len(path)
-    s = np.linspace(0, 1, N)
-    prof = np.where(s < fat, lerp(root, 1.0, smoothstep(0, fat, s)), 1 - (1 - tip) * (np.maximum(s - fat, 0) / (1 - fat)) ** 1.7)
-    prof = np.maximum(prof, 0.02)
-    _, o, side = frames(path, out)
-    shape = {4: [(1, 0), (0, 1), (-1, 0), (0, -0.55)],
-             6: [(1, 0), (0.5, 0.86), (-0.5, 0.86), (-1, 0), (-0.5, -0.45), (0.5, -0.45)],
-             8: [(1, 0), (0.68, 0.7), (0, 1), (-0.68, 0.7), (-1, 0), (-0.6, -0.42), (0, -0.55), (0.6, -0.42)]}[K]
-    w, th = np.broadcast_to(w, N), np.broadcast_to(th, N)
-    rings = [path[k] + sum_cols(shape, side[k] * w[k] * prof[k], o[k] * th[k] * prof[k]) for k in range(N)]
-    return loft(rings, 'round', 'round', pal, u)
-
-
-def sum_cols(shape, a, b):
-    q = np.asarray(shape, float)
-    return q[:, :1] * a + q[:, 1:] * b
-
-
 # ---------------- 融合曲面（距離函數）：衣服、手、鞋子這種要連成一塊的東西 ----------------
 def smin(a, b, k):
     h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
@@ -284,14 +257,6 @@ def sd_cone(p, a, b, ra, rb):
     ab = b - a
     t = np.clip(((p - a) @ ab) / max(float(ab @ ab), 1e-12), 0, 1)
     return np.linalg.norm(p - a - t[..., None] * ab, axis=-1) - (ra + (rb - ra) * t)
-
-
-def sd_box(p, c, half, r=0.0, m=None):
-    q = p - np.asarray(c, float)
-    if m is not None:
-        q = q @ np.asarray(m, float)
-    d = np.abs(q) - (np.asarray(half, float) - r)
-    return np.linalg.norm(np.maximum(d, 0), axis=-1) + np.minimum(d.max(-1), 0) - r
 
 
 def grad(f, v, e=5e-4):

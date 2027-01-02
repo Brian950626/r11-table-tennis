@@ -62,7 +62,7 @@
   }
 
   // ---------------- 模型資料 ----------------
-  // models/*.js：META 是目錄（每一段從第幾個位元組開始），DATA 是 base64；新的人物（目錄裡有 z）改成 unpack 的格式
+  // models/*.js：META 是目錄（每一段從第幾個位元組開始），DATA 是 base64；人物（目錄裡有 z）是 unpack 的格式
   function decode(models) {
     const out = {}; let b = null;
     for (const id of Object.keys(models.META)) {
@@ -114,7 +114,7 @@
     return buf;
   }
 
-  // ---------------- 表情（新的人物：臉是真的網格，眼皮、嘴巴會動） ----------------
+  // ---------------- 表情（臉是真的網格，眼皮、嘴巴會動） ----------------
   // 每種表情存的是每個頂點要移動多少，照比例加起來。st：{ mood, focus, blink, look, t（毫秒）, reduced }
   // 回傳每種表情現在的比例；慢慢追過去，眨眼快一點
   function mood(st, was) {
@@ -148,8 +148,8 @@
   // poseBones 把 index.html 的 playerPose() 算出來的關節位置換成每根骨頭的 3×4 矩陣（一根 12 個數字，一列一列排）
   const BONES = ['pelvis', 'chest', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
   const ID = {}; BONES.forEach((n, i) => { ID[n] = i; });
-  const CHAIN0 = BONES.length, FISTL = 31; // FISTL：左手握拳（models/people.py 的 hand_fist），跟張開的左手只顯示一個
-  // 新的人物（models/vroid.py）多出來的骨頭：TW 前臂中段（手腕轉的角度的一半）、WR 手腕（轉到底，方向跟前臂一樣）、HBL 左手背（不管張開還是握拳都在）、SW 袖子（跟著上臂擺，不跟著自轉）
+  const CHAIN0 = BONES.length, FISTL = 31; // FISTL：左手握拳，跟張開的左手只顯示一個
+  // 人物（models/vroid.py）多出來的骨頭：TW 前臂中段（手腕轉的角度的一半）、WR 手腕（轉到底，方向跟前臂一樣）、HBL 左手背（不管張開還是握拳都在）、SW 袖子（跟著上臂擺，不跟著自轉）
   // SK0 開始的 SKN 根是裙子：腰下面一圈，從正前面往右手邊數，一片一根
   const TWR = 32, TWL = 33, WRR = 34, WRL = 35, HBL = 36, SWR = 37, SWL = 38, SK0 = 39, SKN = 12, MAX_BONES = SK0 + SKN, OWN = { TWR, TWL, WRR, WRL, HBL, SWR, SWL, SK0, SKN };
   function makeRig(r) {
@@ -164,7 +164,7 @@
     };
     return { bones: BONES.map((n) => ({ o: R[n][0], f: frame(R[n][1], R[n][2]) })), upper: len(sub(r.elbow, r.shoulder)), fore: len(sub(r.hand, r.elbow)), blade: r.blade };
   }
-  // 新的人物自己的手臂：肩膀比較窄、手腕會彎會轉。r 是 models/vroid.py 的 rig()：肩膀、手肘、手腕的位置，兩隻手的中心、拍柄（或手指）的方向、手心的方向
+  // 每個人自己的手臂：肩膀比共用的骨架窄、手腕會彎會轉。r 是 models/vroid.py 的 rig()：肩膀、手肘、手腕的位置，兩隻手的中心、拍柄（或手指）的方向、手心的方向
   // 身體和腿的關節位置跟共用的骨架一樣
   function ownRig(rig, r) {
     const m = (v) => [-v[0], v[1], v[2]], fwd = [0, 0, -1], arm = unit(sub(r.elbow, r.shoulder)), bones = rig.bones.slice(), mid = mix(r.elbow, r.wrist, 0.5);
@@ -444,8 +444,8 @@ float hole(vec3 P, vec3 E) {
 }
 `;
   const FS_TOON = HEAD + SHADOW + GHOST + `in vec3 vP; in vec3 vN; in vec3 vQ; in vec3 vBase; in vec3 vShade; in vec3 vA; in vec2 vUV; out vec4 o;
-uniform vec3 uEye, uKey, uRim, uCamX, uCamY; uniform float uInk, uTape, uNew; uniform sampler2D uFace, uTex; uniform vec3 uHead; uniform vec4 uTint;
-// 材質：0 布、1 皮膚、2 頭髮、3 亮面、4 不打光、5 臉（貼 2D 的表情）、6 不畫；新的人物：7 臉、8 眼睛和睫毛
+uniform vec3 uEye, uKey, uRim, uCamX, uCamY; uniform float uInk, uTape; uniform sampler2D uTex; uniform vec4 uTint;
+// 材質：0 布、1 皮膚、2 頭髮、3 亮面、4 不打光、6 不畫、7 臉、8 眼睛和睫毛
 void main() {
   vec4 tx = texture(uTex, vUV); // 沒有貼圖的模型是一張全白的圖。透明的部分顏色已經乘過透明度
   float al = min(ghost(vP, uEye), hole(vP, uEye));
@@ -453,23 +453,15 @@ void main() {
   if (uInk > 0.) { o = vec4(mix(vShade * vShade * tx.rgb * tx.rgb * .55, vec3(1., .97, .90), uTape), mix(1., al, .62)); return; } // 外框線留得比較清楚，看得出人在哪裡
   vec3 N = normalize(vN), V = normalize(uEye - vP);
   float ao = vA.x, m = vA.z, nv = max(dot(N, V), 0.), k = dot(N, uKey) * .5 + .5, sh = mix(1., shadowAt(vP + N * .014, .0012), smoothstep(-.05, .4, dot(N, SUN))); // 燈在正上方，直的面不算影子，胸前才不會整片暗掉
-  sh = mix(sh, 1., .6 * uNew); // 新的人物衣服是白的、皺褶畫在貼圖上：影子淡一點，不然頭髮的影子落在肩膀上像髒髒的一塊
-  bool skin = m > .5 && m < 1.5, hair = m > 1.5 && m < 2.5, shiny = m > 2.5 && m < 3.5, plain = m > 3.5 && m < 4.5, face = m > 4.5 && m < 5.5;
-  k *= mix(face ? .9 : mix(.62, .84, uNew), 1., smoothstep(.15, .95, ao));
-  float soft = skin ? .07 : face ? .12 : .035, t = smoothstep(.47 - soft, .47 + soft, k);
+  sh = mix(sh, 1., .6); // 皺褶畫在貼圖上，影子要淡一點，不然頭髮的影子落在淺色的肩膀上像髒髒的一塊
+  bool skin = m > .5 && m < 1.5, hair = m > 1.5 && m < 2.5, shiny = m > 2.5 && m < 3.5, plain = m > 3.5 && m < 4.5;
+  k *= mix(.84, 1., smoothstep(.15, .95, ao));
+  float soft = skin ? .07 : .035, t = smoothstep(.47 - soft, .47 + soft, k);
   vec3 base = vBase * tx.rgb, shade = vShade * tx.rgb;
   if (m > 7.5 && m < 8.5) { o = vec4(base * mix(.9, 1., mix(1., sh, .35)) * uTint.rgb, tx.a) * al; return; } // 眼睛、睫毛、眉毛：不分亮暗面。疊上去時顏色要先乘過透明度，看穿時才會跟著變淡
   if (m > 6.5 && m < 7.5) { // 臉：大致是亮的，邊緣和下巴才有柔和的影子
     vec3 c = mix(shade, base, mix(1., smoothstep(.16, .46, k), .85));
     c *= mix(.93, 1., mix(1., sh, .35)); c += pow(1. - nv, 3.) * .08;
-    o = vec4(c * uTint.rgb, al); return;
-  }
-  if (face) {
-    t = mix(1., smoothstep(.2, .42, k), .8);
-    vec3 q = vQ - uHead; vec2 uv = vec2(-q.x / .0089 + 13.5, -q.y / .00857 + 18.) / vec2(27., 36.);
-    vec4 f = texture(uFace, uv); float on = 1. - smoothstep(-.045, -.02, q.z);
-    vec3 c = mix(shade, base, t); c = mix(c, f.rgb / max(f.a, .001), f.a * on);
-    c *= mix(.9, 1., mix(1., sh, .35)); c += pow(1. - nv, 3.) * .10;
     o = vec4(c * uTint.rgb, al); return;
   }
   if (hair) {
@@ -483,7 +475,7 @@ void main() {
   vec3 c = mix(shade, base, t);
   c *= mix(vec3(1.), mix(vec3(.90, .92, .97), vec3(1.), sh), hair ? .5 : 1.);
   float rim = smoothstep(.58, .86, 1. - nv) * smoothstep(-.15, .55, dot(N, uRim));
-  c += rim * mix(vec3(.24, .30, .33), base, .35) * (hair ? mix(.55, .12, uNew) : .7); // 新的頭髮一束一束，每一束的邊都亮會很碎
+  c += rim * mix(vec3(.24, .30, .33), base, .35) * (hair ? .12 : .7); // 頭髮是一束一束的，每一束的邊都亮會很碎
   if (shiny) { vec3 H = normalize(uKey + V); c += pow(max(dot(N, H), 0.), 46.) * .55 * t; }
   if (plain) c = base;
   o = vec4(c * uTint.rgb, al);
@@ -581,8 +573,8 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
   const rgb = (s) => s.split(',').map((v) => Number(v) / 255);
 
   // ---------------- 畫 ----------------
-  // o：{ drawFace(ctx, id, state) 把臉畫到貼圖上 }。沒有 WebGL2 時回傳 null
-  function create(canvas, base, o) {
+  // 沒有 WebGL2 時回傳 null
+  function create(canvas, base) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
     if (!gl) return null;
     const data = decode(base), rig = makeRig(data.rig), rigs = {};
@@ -624,7 +616,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       colors.forEach(([b, s, m], i) => { a.set([...hex(b), m], i * 8); a.set([...hex(s), 0], i * 8 + 4); });
       return (palettes[key] = a);
     }
-    // 貼圖：遠景、地板的光（還沒載入時先用一個顏色頂著）、臉
+    // 貼圖：遠景、地板的光（還沒載入時先用一個顏色頂著）
     const tex = (unitN, w, h, px, mip) => {
       const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unitN); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -634,7 +626,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       return t;
     };
     const T = { back: tex(1, 1, 1, new Uint8Array([12, 34, 44, 255]), true), floor: tex(2, 1, 1, new Uint8Array([165, 160, 155, 255]), true), white: tex(5, 1, 1, new Uint8Array([255, 255, 255, 255])) };
-    // 新的人物自己的貼圖（臉、眼睛、衣服、頭髮在同一張）。顏色先乘上透明度，睫毛的邊緣縮小時才不會混到別的顏色
+    // 每個人自己的貼圖（臉、眼睛、衣服、頭髮在同一張）。顏色先乘上透明度，睫毛的邊緣縮小時才不會混到別的顏色
     const skins = {};
     function loadSkin(id) {
       return new Promise((ok, no) => {
@@ -657,12 +649,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       im.src = src;
     };
     image('back', T.back, 1); image('floor', T.floor, 2);
-    const FACE = 256;
-    function makeFace() {
-      const c = document.createElement('canvas'); c.width = c.height = FACE;
-      return { c, x: c.getContext('2d'), key: '', t: tex(3, FACE, FACE, null, true) };
-    }
-    // 新的人物：表情有變才重算臉的頂點。每個人自己一份，兩個人用同一個造型時表情才不會一樣
+    // 表情有變才重算臉的頂點。F 是這個人自己的一份（index.html 存著），兩個人用同一個造型時表情才不會一樣
     function moveFace(F, id, st) {
       const m = data[id + '.face'];
       if (F.id !== id) { F.id = id; F.mesh = upload(m); F.w = null; F.key = ''; }
@@ -670,22 +657,8 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       const key = Object.keys(m.moves).map((k) => Math.round(F.w[k] * 60)).join() + ',' + Math.round(F.w.look * 12);
       if (key === F.key) return;
       F.key = key;
-      shapeFace(m, F.w, new DataView(F.mesh.buf), m.uv ? 24 : 20);
+      shapeFace(m, F.w, new DataView(F.mesh.buf), 24);
       gl.bindBuffer(gl.ARRAY_BUFFER, F.mesh.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, F.mesh.buf);
-    }
-    function paintFace(F, id, st) {
-      if (data[id + '.face']) { moveFace(F, id, st); return; }
-      const key = [id, st.mood, st.blink, st.focus, Math.round(st.look * 3), st.mood === 'sad' && !st.reduced ? Math.floor(st.t / 60) : 0].join();
-      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, F.t);
-      if (key === F.key) return;
-      F.key = key;
-      const x = F.x; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, FACE, FACE);
-      x.setTransform(FACE / 27, 0, 0, FACE / 36, (FACE * 13.5) / 27, (FACE * 84) / 36); // 畫布剛好放得下臉（skins.js 的座標：x ±13.5、y -84～-48）
-      if (o && o.drawFace) o.drawFace(x, id, st);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, F.c);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.generateMipmap(gl.TEXTURE_2D);
     }
     // 影子圖
     const SM = 1024, shadowTex = gl.createTexture(), shadowFb = gl.createFramebuffer();
@@ -724,7 +697,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       if (u.uEye) gl.uniform3fv(u.uEye, eye);
       if (u.uCamX) gl.uniform3fv(u.uCamX, camX); if (u.uCamY) gl.uniform3fv(u.uCamY, camY);
       if (u.uShadow) gl.uniform1i(u.uShadow, 4); if (u.uLight) gl.uniformMatrix4fv(u.uLight, false, LIGHT);
-      if (u.uBack) gl.uniform1i(u.uBack, 1); if (u.uFloor) gl.uniform1i(u.uFloor, 2); if (u.uFace) gl.uniform1i(u.uFace, 3); if (u.uTex) gl.uniform1i(u.uTex, 5);
+      if (u.uBack) gl.uniform1i(u.uBack, 1); if (u.uFloor) gl.uniform1i(u.uFloor, 2); if (u.uTex) gl.uniform1i(u.uTex, 5);
       if (u.uTint) gl.uniform4fv(u.uTint, tint);
       return u;
     };
@@ -732,7 +705,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     function setModel(u, id, M, own) { const m = own || mesh(id); gl.uniform3fv(u.uMin, m.min); gl.uniform3fv(u.uSize, m.size); if (M) gl.uniform4fv(u.uBone, M); gl.bindVertexArray(m.vao); return m; }
     const drawM = (m, arm) => gl.drawElements(gl.TRIANGLES, arm ? m.n - m.arm : m.solid, gl.UNSIGNED_SHORT, arm ? m.arm * 2 : 0); // arm：只畫持拍的前臂和手
 
-    // 一個人：{ skin, M 骨頭矩陣, hand, face, ghost, flat, colors }
+    // 一個人：{ skin, M 骨頭矩陣, hand, face 表情, own 自己的一份臉（一開始給 {}）, ghost, flat, colors }
     const IDENT = new Float32Array(MAX_BONES * 12); for (let i = 0; i < MAX_BONES; i++) { IDENT[i * 12] = IDENT[i * 12 + 5] = IDENT[i * 12 + 10] = 1; }
     const paddleM = new Float32Array(12);
     function paddleMatrix(h) { // 球拍的座標：y 往拍頭、-z 是紅面，原點在手心
@@ -742,8 +715,8 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     }
     const NOFLAT = [0, 1];
     function partsOf(p) {
-      const m = data[p.skin], face = p.skin + '.face', F = p.tex && p.tex.id === p.skin ? p.tex.mesh : null;
-      return [[m.base, p.M], [p.skin, p.M], [face, p.M, F]].filter(([id]) => data[id]);
+      const F = p.own && p.own.id === p.skin ? p.own.mesh : null;
+      return [[p.skin, p.M], [p.skin + '.face', p.M, F]];
     }
     // part：'arm' 只畫球拍和拿著它的前臂、'body' 不畫球拍，沒寫就全部畫
     function drawPerson(p, u, part) {
@@ -775,8 +748,8 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     }
     function toon(p) {
       const u = use(P.toon), ghost = p.ghost || 0, see = ghost && p.hand && data.paddle, ink = p.line === 0 ? 0 : p.line || 1.3;
-      gl.uniform3fv(u.uKey, KEY); gl.uniform3fv(u.uRim, RIM); gl.uniform1f(u.uSoft, 1.4); gl.uniform3fv(u.uHead, data.rig.head); gl.uniform1f(u.uNew, rigs[p.skin] ? 1 : 0);
-      if (p.face) paintFace(p.tex, p.faceId || p.skin, p.face);
+      gl.uniform3fv(u.uKey, KEY); gl.uniform3fv(u.uRim, RIM); gl.uniform1f(u.uSoft, 1.4);
+      if (p.face) moveFace(p.own, p.skin, p.face);
       const paint = (part) => { // 先上色，再畫外框線
         gl.uniform1f(u.uInk, 0); gl.uniform4f(u.uEdge, 0, 0, 0, 0); gl.cullFace(gl.BACK); drawPerson(p, u, part);
         if (ink) {
@@ -784,7 +757,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
           gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(3, 12); // 往後推一點：衣服的皺褶裡才不會冒出黑色碎線
           drawPerson(p, u, part); gl.cullFace(gl.BACK); gl.disable(gl.POLYGON_OFFSET_FILL);
         }
-        if (part === 'arm' || !data[p.skin + '.face']) return;
+        if (part === 'arm') return;
         gl.uniform1f(u.uInk, 0); gl.uniform4f(u.uEdge, 0, 0, 0, 0); gl.disable(gl.CULL_FACE); // 眼珠、睫毛、眉毛是半透明的，最後疊上去
         premul(); gl.depthMask(false); drawPerson(p, u, 'clear'); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
       };
@@ -857,7 +830,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       return true;
     }
     return {
-      gl, rig, draw, makeFace,
+      gl, rig, draw,
       add(pack) { // 再加一個造型（models/<造型>.js）。有貼圖的要等圖片解開
         const d = decode(pack); Object.assign(data, d);
         for (const id of Object.keys(d)) if (d[id].rig) rigs[id] = ownRig(rig, d[id].rig);

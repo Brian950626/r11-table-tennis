@@ -484,7 +484,7 @@ button { font: inherit; color: inherit; }
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
 <script src="cheer.js?v=5572e117"></script>
-<script src="view3d.js?v=f62233fb"></script>
+<script src="view3d.js?v=2bd872ee"></script>
 <script>
 (function () {
   'use strict';
@@ -1825,7 +1825,7 @@ button { font: inherit; color: inherit; }
   // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
   const V3 = window.R11View3D || null;
   // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
-  const MODELS = { base: '4100e601', player: 'c89cc011', classic: '3e4f3291', sakura: '45d15e0c', blaze: '89ffee27', neko: '651ff4e9', kage: '111d13ea', shizuka: '987a5528', kaze: '9d1ba302', nemu: '15605065' };
+  const MODELS = { base: '4100e601', player: '6c8d520c', classic: '17f2e2f9', sakura: '7e410a04', blaze: '655a6b00', neko: 'a26b809d', kage: 'db4de83b', shizuka: 'e40d8234', kaze: 'd43aa652', nemu: '913d9ae8' };
   const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
   try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
   const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度
@@ -1839,8 +1839,6 @@ button { font: inherit; color: inherit; }
       document.head.append(el);
     }));
   }
-  // 玩家的臉（很少看得到）：借用影的五官，換成咖啡色的眼睛和眉毛
-  const PLAYER_FACE = { look: Object.assign({}, SK.byId.kage.look, { brow: '#54392c', mouth: 'smile', eye: Object.assign({}, SK.byId.kage.look.eye, { iris: '#b9743a', irisDark: '#5a2e12', irisLight: '#f0c48a', tilt: 0.3 }) }) };
   const skin3d = () => { const id = oppSkin().id; return MODELS[id] ? id : 'classic'; };
   function note3d(text) { for (const id of ['d3Note1', 'd3Note2']) { $(id).textContent = text; $(id).hidden = !text; } }
   function open3d() {
@@ -1853,7 +1851,7 @@ button { font: inherit; color: inherit; }
       d3.busy = false;
       if (!d3.want) { note3d(''); return; }
       if (d3.view) { const c = $('gl').cloneNode(); $('gl').replaceWith(c); d3.view = null; } // 上一次的顯示環境壞了：換一張新的畫布
-      try { d3.view = V3.create($('gl'), base, { drawFace: (x, k, st) => SK.drawFace(x, SK.byId[k] || PLAYER_FACE, st) }); } catch (e) { d3.view = null; }
+      try { d3.view = V3.create($('gl'), base); } catch (e) { d3.view = null; }
       if (!d3.view) { fail3d('這個瀏覽器不支援 3D 畫面，先用原本的畫面。'); return; }
       const view = d3.view; d3.busy = true;
       Promise.all(packs.map(view.add)).then(() => { // 貼圖也要解開才開始畫
@@ -1903,12 +1901,12 @@ button { font: inherit; color: inherit; }
   function person3d(p, id, now, dt, o) {
     const V = d3.view, K = playerPose(p, now);
     let B = d3.bodies.get(p);
-    if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), tex: B ? B.tex : V.makeFace() }; d3.bodies.set(p, B); }
+    if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), own: B ? B.own : {} }; d3.bodies.set(p, B); }
     const r = V3.poseBones(V.rigOf(id), K, { look: [K.look.x, K.look.y, K.look.z], yaw: GAZE.yaw, tilt: GAZE.tilt, down: GAZE.down, hb: K.hb, hold: K.hold, eye: o.flat ? null : end && end.cam ? [end.cam.x, end.cam.y, end.cam.z] : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * GAZE.rate) }, B.M);
     B.M = r.M; o.face.look = r.look;
     if (K.cheer) { o.face.mood = K.cheer.mood; o.face.focus = false; o.face.blink = o.face.blink || K.cheer.shut; if (o.ghost) o.ghost *= 1 - K.cheer.w; } // 演出時不用看穿身體
     V3.stepChains(B.chains, B.M, dt, now, reduced);
-    return Object.assign({ skin: id, M: B.M, hand: r.hand, tex: B.tex, K }, o);
+    return Object.assign({ skin: id, M: B.M, hand: r.hand, own: B.own, K }, o);
   }
   // 球的旋轉花紋：繞著旋轉軸轉（花紋的 x 軸就是旋轉軸），方向跟 drawSpinMarks 一樣
   let spin3 = 0;
