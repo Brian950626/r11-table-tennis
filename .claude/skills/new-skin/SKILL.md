@@ -22,10 +22,12 @@ argument-hint: [造型的主題或描述]
 5. 會晃動的部分用檔案裡的 `wiggle()`，它在 `st.reduced` 時會自動停止。
 6. 把新造型加進檔案最下面的 `LIST`。
 7. 做 3D 模型（遊戲預設用 3D 畫面，每個造型都要有）：
-   - 在 `models/cast.py` 複製一個最像的造型，函式名稱就是 `id`，顏色和特徵照 2D 的立繪；加進最下面的 `CAST`。衣服用 `shirt`、`shorts`、`skirt`，頭髮用 `Hair` 的 `cap`（頭皮）、`lock`（一撮）、`curtain`（後髮），馬尾、圍巾、尾巴用 `P.chain()`。臉不用做，會直接用 `drawFace` 畫的五官。
-   - 衣服維持一般運動服，裙子裡面一定要有短褲（`under_shorts`）。
-   - 照 `models/build.py` 最上面的說明裝 Blender 的 Python 套件和字型，跑 `python models/build.py <id>`，再跑 `node cache.test.js --fix`。
-   - 用瀏覽器實際看：平常、開心、難過、蹲低、正反手擊球，頭髮有沒有穿過臉、腿有沒有從衣服裡穿出來。
+   - 在 `models/cast.py` 複製一個最像的造型，函式名稱就是 `id`，顏色和特徵照 2D 的立繪；加進最下面的 `CAST`。第一行 `use('F')` 或 `use('M')` 選女生或男生的底模。
+   - 臉：`Face(...).paint(...)` 設定眼睛大小、眉毛和嘴巴的樣子、眼睛的顏色。表情（眨眼、開心、難過、專注）底模就有，不用另外做。
+   - 頭髮：`Locks` 的 `cap`（頭皮）、`lock`（貼著頭往下長的一撮）、`tress`（自己給路徑的一撮）；會晃的馬尾、圍巾、尾巴用 `P.chain()`，披著的頭髮最後呼叫 `H.sway()`。
+   - 衣服：上衣 `Top`（短袖、長袖、圓領、V 領）或 `polo`，下面 `sport_shorts` 或 `pleated`，再加 `crew_socks`、`court_shoes`。維持一般運動服，裙子裡面一定要有短褲（`inner_shorts`）。衣服底下的身體不做，也不要拍沒穿衣服的圖。
+   - 照 `models/build.py` 最上面的說明裝 Blender 的 Python 套件、下載字型和底模，跑 `python models/build.py <id>`，再跑 `node cache.test.js --fix`。
+   - 用瀏覽器實際看：平常、開心、難過、蹲低、正反手擊球、舉手（`?motion=great`，正面和背面），近看和比賽中的大小都要看。頭髮有沒有穿過臉、腿有沒有從衣服裡穿出來、腋下有沒有裂開、遠看有沒有一塊一塊的黑線（外框線太粗，把那個零件的 `.line` 調小）。
 8. 在 `cheer.js` 的 `SHOWS` 加上得分和失分的動作，鍵是造型的 `id`：
    - `win` 得分、`great` 精彩得分、`pity` 可惜的失分、`game` 拿下整局一定要寫；`lose` 普通失分是比 `pity` 小一點的版本；`lost` 輸掉整局不寫就用 `pity`。欄位的說明在「動作表」上面，複製一個最像的造型來改最快。
    - 動作要符合個性，而且跟其他造型都不一樣，遮住名字也分得出是誰。失分是懊惱或不服氣，不能嘲諷對手。姿勢要原創，不用現有動漫角色的招牌姿勢。

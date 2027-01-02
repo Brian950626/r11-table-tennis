@@ -1,4 +1,7 @@
-"""每個造型的頭髮、衣服、配件。顏色和特徵照 skins.js 的立繪。"""
+"""玩家和每個造型的樣子：顏色、臉、頭髮、衣服、配件。特徵照 skins.js 的立繪，都是原創角色，不要做成現有作品的角色。
+
+一個人一個函式，函式名稱就是造型的 id，寫好加進最下面的 CAST。順序都一樣：選底模（use）、調顏色、臉（Face）、皮膚和手、上衣、褲裙、襪子鞋子、頭髮（Locks）、配件。
+"""
 from people import *
 from locks import *
 from tops import *
@@ -174,7 +177,6 @@ def banded_hair(H, back, band, K=40):
 
 
 # ---------------- 1. 經典：薄荷綠直髮、星星髮夾、白色 polo 衫 ----------------
-# 身體和臉用專業的底模（vroid.py），頭髮、衣服、鞋子照角色提示詞重新做
 def classic():
     P = Person('classic')
     stand, sheet = Stand(1.18), Sheet(1024)

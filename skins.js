@@ -258,21 +258,6 @@
       c.save(); c.globalAlpha = 1 - p; sweat(c, -15 - p * 3, -76 - p * 2, 0.5); sweat(c, 17.6 + p * 3, -82 - p * 2, 0.45); c.restore();
     }
   }
-  // 3D 模型的臉：只畫五官（瀏海的影子、眉毛、眼睛、鼻子、腮紅、嘴巴、貓鬍鬚或OK繃），底色是透明的，view3d.js 貼到頭的模型上
-  function drawFace(c, skin, st) {
-    const P = skin.look, S = P.skin;
-    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-    c.save(); facePath(c); c.clip();
-    if (st.mood === 'sad') { c.fillStyle = vg(c, -84, -60, 'rgba(95,105,205,0.5)', 'rgba(95,105,205,0)'); c.fillRect(-14, -86, 28, 27); }
-    c.restore();
-    for (const e of [-1, 1]) eye(c, st, e * 5.9, -64.6, e, P.eye);
-    c.beginPath(); c.moveTo(0.35, -60.6); c.lineTo(-0.15, -59.3); line(c, S.line, 0.4);
-    blush(c, st, P);
-    mouth(c, st, P);
-    if (P.face) P.face(c, st, P);
-    brows(c, st, P);
-    c.restore();
-  }
   // 3D 模型旁邊的表情效果（閃光、愛心、冒汗、「z」），畫在 2D 畫布上；座標跟立繪一樣
   function drawMood(c, skin, st) {
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
@@ -837,6 +822,6 @@
     c.restore();
   }
 
-  const API = { list: LIST, byId, draw, drawPart, drawFace, drawMood };
+  const API = { list: LIST, byId, draw, drawPart, drawMood };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.R11Skins = API;
 })(this);

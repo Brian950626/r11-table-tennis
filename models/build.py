@@ -1,13 +1,13 @@
-"""用 Blender 做出遊戲的 3D 模型，寫成 models/base.js（球場、球桌、球拍、共用的身體、玩家）和每個造型一個 models/<造型>.js。
+"""用 Blender 做出遊戲的 3D 模型：models/base.js 是球場、球桌、球拍，玩家和每個造型各一個 models/<名稱>.js。
 
   python -m venv venv && venv/bin/pip install bpy scikit-image scipy pillow   # bpy 就是 Blender，5.3 版要用 Python 3.13
   venv/bin/python models/build.py            # 全部重做，約 2 分鐘
-  venv/bin/python models/build.py classic    # 只重做這個造型；base.js 的東西（table、player…）也能一個一個重做，其他的沿用快取
+  venv/bin/python models/build.py classic    # 只重做這個人（player 是玩家）；base.js 的東西（table、arena、paddle…）也能一個一個重做，其他的沿用快取
 
 遊戲本身不需要 Blender：做好的 .js 直接放在網站上。做完要跑 node cache.test.js --fix 更新版本號。
-字型要另外下載 Saira Condensed ExtraBold（Google Fonts，SIL Open Font License），放在 models/.cache/，或用 R11_FONT 指定檔案。
-新的人物（cast.py 裡有 vroid.py 底模的，現在是 classic）還要下載 VRoid 的 CC0 底模 Base_Female.vrm
-（https://opengameart.org/content/vroid-studio-cc0-models），放在 models/.cache/，或用 R11_VROID 指定檔案。底模不放進 repo。
+要另外下載的東西，都放在 models/.cache/（不會上傳）：
+  字型 SairaCondensed-ExtraBold.ttf（Google Fonts 的 Saira Condensed，SIL Open Font License），或用 R11_FONT 指定檔案
+  人物的底模 Base_Female.vrm、Base_Male.vrm（https://opengameart.org/content/vroid-studio-cc0-models，CC0。下載的 zip 改成這個檔名就可以，不用解開），或用 R11_VROID 指定資料夾
 R11_MODEL_CACHE：快取放哪裡（預設 models/.cache/）。R11_FAST=1：遠景的圖先算小張的，試的時候比較快。
 """
 import base64
@@ -98,7 +98,7 @@ def pack(parts, moves=None):
 
 
 def squeeze(m, at, grid=0.00015):
-    """新的人物的檔案格式（view3d.js 的 unpack 解開）：頂點照第一次用到的順序排，每一欄只記「跟上一個差多少」，一個數字寫成一個字元。
+    """人物的檔案格式（view3d.js 的 unpack 解開）：頂點照第一次用到的順序排，每一欄只記「跟上一個差多少」，一個數字寫成一個字元。
     不用 base64，網站的 gzip 才壓得動，傳輸量少四成。位置記到 grid 公尺。at：前面已經有幾個字元。回傳 (目錄, 文字)"""
     import numpy as np
     get = lambda k, t, c: np.frombuffer(m[k], t).reshape(-1, c).astype(int)
@@ -145,7 +145,7 @@ def picture(png, quality):
 
 
 def anime(name, P):
-    """新的人物（vroid.py）：身體、衣服、頭髮一份，臉另外一份（表情會動），共用一張貼圖"""
+    """人物：身體、衣服、頭髮一份，臉另外一份（表情會動），共用一張貼圖"""
     import io
     import shapes
     F = P.face
