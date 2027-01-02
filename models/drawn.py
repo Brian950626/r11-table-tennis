@@ -12,8 +12,8 @@ def rgb(h):
 
 
 def load(name):
-    """底模的貼圖 → 0～1 的陣列（高, 寬, 4）"""
-    return np.asarray(vrm().image(name), float) / 255
+    """底模的貼圖 → 0～1 的陣列（高, 寬, 4）。名稱前面的 F00_ 或 M00_ 不用寫"""
+    return np.asarray(vrm().image(f'{vrm().tag}_{name}'), float) / 255
 
 
 def picture(a):
@@ -92,7 +92,7 @@ def baked(m, size, v=None):
 # ---------------- 臉 ----------------
 def face_skin(skin, blush, cheeks=0.5):
     """臉的皮膚：底模的五官陰影、鼻子、嘴巴線條，換成這個造型的膚色，再加一點腮紅"""
-    a = load('F00_000_00_Face_00')[..., :3]
+    a = load('000_00_Face_00')[..., :3]
     H, W = a.shape[:2]
     mid = a[int(H * 0.60):int(H * 0.72), int(W * 0.40):int(W * 0.47)].reshape(-1, 3).mean(0)  # 臉頰中間的顏色當基準
     a = a / mid
@@ -151,15 +151,22 @@ MOODS = {
 }
 
 
-def bigger(v, k=1.14):
-    """眼睛放大一點：以兩隻眼睛的中心往外撐，越遠越少（鼻子、臉的輪廓不動）"""
+def bigger(v, k=1.14, tilt=0.0, tall=1.0):
+    """眼睛的形狀：以兩隻眼睛的中心往外撐 k 倍，越遠越少（鼻子、臉的輪廓不動）。tilt：眼尾往上翹幾度　tall：上下再乘多少（小於 1 比較細長）"""
     out = v.copy()
+    h = vrm().head
     for s in (-1, 1):
-        c = vec(s * 0.0435, 1.444)
+        c = vec(s * 0.0435, h[1] + 0.0564)
         d = v[:, :2] - c
         r = np.hypot(d[:, 0] / 1.15, d[:, 1])
-        w = (1 - smoothstep(0.022, 0.060, r)) * (v[:, 2] < -0.035) * (v[:, 0] * s > 0)
-        out[:, :2] += d * ((k - 1) * w)[:, None]
+        w = (1 - smoothstep(0.022, 0.060, r)) * (v[:, 2] < h[2] - 0.043) * (v[:, 0] * s > 0)
+        if tilt or tall != 1:
+            a = np.radians(tilt) * s
+            e = np.stack([d[:, 0], d[:, 1] * tall], 1) * k
+            e = np.stack([e[:, 0] * np.cos(a) - e[:, 1] * np.sin(a), e[:, 0] * np.sin(a) + e[:, 1] * np.cos(a)], 1)
+            out[:, :2] += (e - d) * w[:, None]
+        else:
+            out[:, :2] += d * ((k - 1) * w)[:, None]
     return out
 
 
@@ -168,7 +175,7 @@ class Face:
 
     def __init__(self, P, stand, sheet, eyes=1.14, rest=None):
         self.P, self.sheet, self.parts, self.moves, self.rest = P, sheet, [], [], rest or {}
-        self.move = lambda v: stand.head_map(bigger(v, eyes))
+        self.move = lambda v: stand.head_map(bigger(v, *np.atleast_1d(eyes)))
 
     def add(self, material, k, pal, uv, line=0.0, blend=False):
         m = vrm().mesh(material, k)
@@ -188,12 +195,12 @@ class Face:
         ball = P.color('iris', '#ffffff', '#ffffff', EYES)
         a = put(face_skin(skin_[0], blush, cheeks), 448, 448)
         f = self.add('Face_00_SKIN', 0, face, a)
-        d = np.hypot(f.v0[:, 0] / 0.066, (f.v0[:, 1] - 1.440) / 0.066)
+        d = np.hypot(f.v0[:, 0] / 0.066, (f.v0[:, 1] - vrm().head[1] - 0.0524) / 0.066)
         f.line = np.where(d > 1, 0.5, 0.0)  # 五官附近不畫外框，不然眼眶、鼻子會有黑線
         self.skin = f
         self.add('Face_00_SKIN', 1, face, a, line=0.5)
-        self.add('EyeWhite', 0, white, put(load('F00_000_00_EyeWhite_00'), 160, 80, (0, 0.13, 1, 0.93)))
-        self.add('FaceMouth', 0, white, put(load('F00_000_00_FaceMouth_00'), 128, 128))
+        self.add('EyeWhite', 0, white, put(load('000_00_EyeWhite_00'), 160, 80, (0, 0.13, 1, 0.93)))
+        self.add('FaceMouth', 0, white, put(load('000_00_FaceMouth_00'), 128, 128))
         pic = put(iris(128, *eye), 128, 128)
         e = self.add('EyeIris', 0, ball, lambda uv: uv, blend=True)
         raw, self.eyes, self.iris = vrm().mesh('EyeIris')['uv'], [], ball
@@ -202,7 +209,7 @@ class Face:
             lo, hi = raw[q].min(0), raw[q].max(0)
             e.uv[q] = pic((raw[q] - lo) / (hi - lo))
             self.eyes.append([round(float(x), 5) for x in (e.v[q].min(0) + e.v[q].max(0)) / 2])
-        self.add('FaceEyeline', 0, white, put(tinted('F00_000_00_FaceEyeline_00', lash), 288, 144, (0, 0.01, 1, 0.875)), blend=True)
-        self.add('FaceEyelash', 0, white, put(tinted('F00_000_00_FaceEyelash_00', lash), 224, 96, (0, 0, 1, 0.77)), blend=True)
-        self.add('FaceBrow', 0, white, put(tinted('F00_000_00_FaceBrow_00', brow), 192, 64), blend=True)
+        self.add('FaceEyeline', 0, white, put(tinted('000_00_FaceEyeline_00', lash), 288, 144, (0, 0.01, 1, 0.875)), blend=True)
+        self.add('FaceEyelash', 0, white, put(tinted('000_00_FaceEyelash_00', lash), 224, 96, (0, 0, 1, 0.77)), blend=True)
+        self.add('FaceBrow', 0, white, put(tinted('000_00_FaceBrow_00', brow), 192, 64), blend=True)
         return self

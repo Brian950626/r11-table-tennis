@@ -1,9 +1,9 @@
-"""新的人物：臉、脖子、手、腳用 VRoid 專案公開的底模（Base_Female.vrm，檔案裡寫的授權是 CC0），轉成遊戲的骨架。
+"""人物的底模：臉、脖子、手、腳用 VRoid 專案公開的兩個底模（女生 Base_Female.vrm、男生 Base_Male.vrm，檔案裡寫的授權是 CC0），轉成遊戲的骨架。
 
 底模跟遊戲用同一套座標（y 朝上、臉朝 -z、右手是 +x），但比例是動漫的：腿長、身體短、肩膀窄，站著兩手平舉。
 這裡把它擺成遊戲的站姿（手臂往下 55 度、手心朝前），每個關節對到 people.py 的位置，骨頭也換成遊戲的那 15 根，
 所以 index.html 的每個動作、view3d.js 的骨架都能直接用。衣服底下的身體不會輸出，只留看得到的脖子、手臂、腿。
-底模檔案不放進 repo：放在 models/.cache/Base_Female.vrm，或用 R11_VROID 指定。
+底模檔案不放進 repo：放在 models/.cache/，或用 R11_VROID 指定放在哪個資料夾。
 """
 import io
 import json
@@ -13,11 +13,17 @@ import zipfile
 
 from people import *
 
-S = 1.131             # 底模放大多少（身體）
-SHX2 = 0.152          # 肩關節離中線多遠。people.py 是 0.19（成年男生的寬度），女生要窄一點
+# 兩個底模。S：放大多少　sho：肩關節離中線多遠（people.py 是 0.19，成年男生的寬度，高中生要窄一點）
+# ys：底模這幾個關節的高度（腳底、腳踝、膝蓋、大腿根、骨盆、肩膀、脖子、頭）　dx：身體兩側往外移多少（高度、公尺），肩膀要剛好到 sho，腰和屁股少一點
+# dz：脖子往前後移多少，才接得上頭　head：頭的關節
+KINDS = {
+    'F': dict(file='Base_Female.vrm', S=1.131, sho=0.152, ys=[0, 0.1029, 0.5176, 0.8698, 0.9097, 1.2731, 1.3154, 1.3876], x0=0.1089,
+              dx=([0.80, 0.91, 1.05, 1.18, 1.2731, 1.32, 1.36], [0.012, 0.012, 0.010, 0.016, None, 0.010, 0.0]), dz=-0.008, head=(0, 1.3876, 0.008)),
+    'M': dict(file='Base_Male.vrm', S=1.025, sho=0.170, ys=[0, 0.1213, 0.5769, 0.9643, 1.0083, 1.4046, 1.4563, 1.5454], x0=0.1483,
+              dx=([0.89, 1.01, 1.16, 1.31, 1.4046, 1.46, 1.52], [0.012, 0.012, 0.010, 0.014, None, 0.012, 0.0]), dz=0.0075, head=(0, 1.5454, -0.0063)),
+}
 UPPER, FORE, PALM = 0.265, 0.235, 0.06  # 肩膀到手肘、手肘到手腕、手腕到手掌中心：加起來跟 people.py 的手臂一樣長
-SHR2 = vec(SHX2, 1.44, 0)
-ELR2, WRR2 = SHR2 + ARM_DIR * UPPER, SHR2 + ARM_DIR * (UPPER + FORE)
+SHR2, ELR2, WRR2 = np.zeros(3), np.zeros(3), np.zeros(3)  # 右肩、右手肘、右手腕，use() 會填
 PALM_DIR = vec(ARM_DIR[1], -ARM_DIR[0], 0)  # 站直時右手心朝哪裡：往身體（自然垂下的樣子）
 # 多出來的骨頭，view3d.js 的 poseBones 會算：
 #   TW 前臂中段（手腕轉的角度的一半）、WR 手腕（轉到底，方向還是跟前臂一樣）：手腕轉很多時，前臂才不會像糖果紙一樣扭細
@@ -44,6 +50,7 @@ class Vrm:
         self.names = [x.get('name', '') for x in N]
         self.cache = {}
         assert self.g['extensions']['VRM']['meta']['licenseName'] == 'CC0', '這個檔案不是 CC0，不能用'
+        self.tag = next(x['name'] for x in self.g['images'])[:3]  # 貼圖的名稱前面都有：F00 女生、M00 男生
 
     def acc(self, i):
         a = self.g['accessors'][i]
@@ -108,32 +115,46 @@ class Vrm:
         raise KeyError(material)
 
 
-_vrm = None
+_vrm, KIND = {}, 'F'
 
 
-def vrm():
-    global _vrm
-    if _vrm is None:
+def vrm(kind=None):
+    """底模：沒有指定就是這個角色用的那一個"""
+    k = kind or KIND
+    if k not in _vrm:
         here = os.path.dirname(os.path.abspath(__file__))
-        _vrm = Vrm(os.environ.get('R11_VROID') or os.path.join(os.environ.get('R11_MODEL_CACHE', os.path.join(here, '.cache')), 'Base_Female.vrm'))
-    return _vrm
+        V = _vrm[k] = Vrm(os.path.join(os.environ.get('R11_VROID') or os.environ.get('R11_MODEL_CACHE') or os.path.join(here, '.cache'), KINDS[k]['file']))
+        d = KINDS[k]
+        V.S, V.dz, V.head, V.ankle = d['S'], d['dz'], vec(*d['head']), d['ys'][1]
+        # 高度：底模的關節 → people.py 的關節，中間平滑過渡
+        V.ys = curve(d['ys'], [0, 0.100, 0.50, 0.895, 0.94, 1.44, 1.497, 1.584])
+        V.dx = curve(d['dx'][0], [d['sho'] - d['x0'] * d['S'] if x is None else x for x in d['dx'][1]])
+    return _vrm[k]
+
+
+def use(kind):
+    """這個角色用哪一個底模（'F' 女生、'M' 男生）。build.py 每個角色各開一個程序，所以在角色的第一行選好就可以"""
+    global KIND
+    KIND = kind
+    SHR2[:] = vec(KINDS[kind]['sho'], 1.44, 0)  # 直接改陣列的內容，其他檔案 import 的才會一起變
+    ELR2[:], WRR2[:] = SHR2 + ARM_DIR * UPPER, SHR2 + ARM_DIR * (UPPER + FORE)
+
+
+use('F')
 
 
 # ---------------- 底模的站姿 → 遊戲的站姿 ----------------
-# 高度：底模的關節 → people.py 的關節，中間平滑過渡（腳底、腳踝、膝蓋、大腿根、骨盆、肩膀、脖子、頭）
-YS = curve([0, 0.1029, 0.5176, 0.8698, 0.9097, 1.2731, 1.3154, 1.3876], [0, 0.100, 0.50, 0.895, 0.94, 1.44, 1.497, 1.584])
-# 身體兩側往外移多少：肩膀要到 SHX2，腰和屁股少一點
-DX = curve([0.80, 0.91, 1.05, 1.18, 1.2731, 1.32, 1.36], [0.012, 0.012, 0.010, 0.016, SHX2 - 0.1089 * S, 0.010, 0.0])
-
-
-def torso_map(v):
+def torso_map(v, kind=None):
+    V = vrm(kind)
     x, y, z = v.T
-    up = np.where(y > 1.3876, 1.584 + (y - 1.3876) * S, YS(y))
-    return np.stack([x * S + np.sign(x) * DX(y) * smoothstep(0.02, 0.10, np.abs(x)), up, z * S - 0.008 * smoothstep(1.20, 1.36, y)], 1)
+    top = V.head[1]
+    up = np.where(y > top, 1.584 + (y - top) * V.S, V.ys(y))
+    side, back = V.dx(y) * smoothstep(0.02, 0.10, np.abs(x)), V.dz * smoothstep(top - 0.1876, top - 0.0276, y)
+    return np.stack([x * V.S + np.sign(x) * side, up, z * V.S + back], 1)
 
 
-def seg_map(a0, b0, a1, b1, girth=1.0):
-    """一段手腳：a0→b0 對到 a1→b1，長度照兩端、粗細放大 S × girth"""
+def seg_map(a0, b0, a1, b1, girth):
+    """一段手腳：a0→b0 對到 a1→b1，長度照兩端、粗細放大 girth"""
     a0, b0, a1, b1 = (np.asarray(q, float) for q in (a0, b0, a1, b1))
     L0, L1 = np.linalg.norm(b0 - a0), np.linalg.norm(b1 - a1)
     d0, d1 = (b0 - a0) / L0, (b1 - a1) / L1
@@ -141,7 +162,7 @@ def seg_map(a0, b0, a1, b1, girth=1.0):
 
     def f(v):
         t = (v - a0) @ d0
-        return a1 + (v - a0 - t[:, None] * d0) @ R.T * S * girth + (t * L1 / L0)[:, None] * d1
+        return a1 + (v - a0 - t[:, None] * d0) @ R.T * girth + (t * L1 / L0)[:, None] * d1
     return f
 
 
@@ -150,21 +171,23 @@ def side_of(name):
 
 
 class Stand:
-    """每根底模的骨頭怎麼搬到遊戲的站姿。head：頭放大多少（以頭的關節為中心）"""
+    """每根底模的骨頭怎麼搬到遊戲的站姿。head：頭放大多少（以頭的關節為中心）　kind：別的底模的衣服也可以穿（長褲只有男生的有）"""
 
-    def __init__(self, head=1.18):
-        J, self.head, self.maps = vrm().joint, head, {}
+    def __init__(self, head=1.18, kind=None):
+        self.kind = kind or KIND
+        V = self.V = vrm(self.kind)
+        J, S, self.head, self.maps = V.joint, V.S, head, {}
         for s, c in ((1, 'R_'), (-1, 'L_')):
             m, j = vec(s, 1, 1), lambda n: J(c + n)
-            self.maps[c + 'UpperArm'] = seg_map(j('UpperArm'), j('LowerArm'), SHR2 * m, ELR2 * m)
-            self.maps[c + 'LowerArm'] = seg_map(j('LowerArm'), j('Hand'), ELR2 * m, WRR2 * m)
+            self.maps[c + 'UpperArm'] = seg_map(j('UpperArm'), j('LowerArm'), SHR2 * m, ELR2 * m, S)
+            self.maps[c + 'LowerArm'] = seg_map(j('LowerArm'), j('Hand'), ELR2 * m, WRR2 * m, S)
             knee, ank, hip = vec(HIPX * s, 0.50, 0), vec(HIPX * s, 0.100, 0.0), vec(HIPX * s, 0.895, 0)
-            self.maps[c + 'UpperLeg'] = seg_map(j('UpperLeg'), j('LowerLeg'), hip, knee)
-            self.maps[c + 'LowerLeg'] = seg_map(j('LowerLeg'), j('Foot'), knee, ank)
-            self.maps[c + 'Foot'] = self.maps[c + 'ToeBase'] = (lambda f0, f1: lambda v: f1 + (v - f0) * vec(S, 0.100 / 0.1029, S))(j('Foot'), ank)
+            self.maps[c + 'UpperLeg'] = seg_map(j('UpperLeg'), j('LowerLeg'), hip, knee, S)
+            self.maps[c + 'LowerLeg'] = seg_map(j('LowerLeg'), j('Foot'), knee, ank, S)
+            self.maps[c + 'Foot'] = self.maps[c + 'ToeBase'] = (lambda f0, f1: lambda v: f1 + (v - f0) * vec(S, 0.100 / V.ankle, S))(j('Foot'), ank)
         hand = lambda s: (lambda o, w, R: lambda v: w + (v - o) @ R.T * S)(J(('R_' if s > 0 else 'L_') + 'Hand'), WRR2 * vec(s, 1, 1), rot((0, 0, 1), -55 * s))
         for s, c in ((1, 'R_'), (-1, 'L_')):
-            for n in vrm().names:
+            for n in V.names:
                 n = n.replace('J_Bip_', '')
                 if n.startswith(c) and (n == c + 'Hand' or any(f in n for f in FINGERS + ('Thumb',))):
                     self.maps[n] = hand(s)
@@ -172,15 +195,18 @@ class Stand:
             self.maps[n] = self.head_map
 
     def head_map(self, v):
-        return vec(0, 1.584, 0.001) + (v - vec(0, 1.3876, 0.008)) * self.head
+        return vec(0, 1.584, 0.001) + (v - self.V.head) * self.head
 
-    def move(self, v, w, torso=torso_map):
-        out = np.zeros_like(v)
+    def torso(self, v):
+        return torso_map(v, self.kind)
+
+    def move(self, v, w, torso=None):
+        out, torso = np.zeros_like(v), torso or self.torso
         for name, k in w.items():
             out += self.maps.get(name, torso)(v) * k[:, None]
         return out
 
-    def __call__(self, m, torso=torso_map):
+    def __call__(self, m, torso=None):
         """整塊網格搬過去，法線照曲面重算（接縫兩邊的頂點合在一起算，才不會看到一條線）"""
         v = self.move(m['v'], m['w'], torso)
         return dict(m, v=v, n=seam_normals(v, m['t'], m['v'], m['n']))

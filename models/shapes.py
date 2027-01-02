@@ -362,6 +362,7 @@ def split(part, fn):
     d = np.asarray(fn(part.v, part.n), float)
     d = np.where(np.abs(d) < 1e-7, 1e-7, d)
     v, n, u, ao, bone, wt = [list(x) for x in (part.v, part.n, part.u, part.ao, part.bone, part.wt)]
+    lined, uv, line = np.ndim(part.line) > 0, list(np.zeros((len(part.v), 2)) if part.uv is None else part.uv), list(np.broadcast_to(part.line, len(part.v)))
     cut, sides = {}, {1: [], -1: []}
 
     def mid(a, b):
@@ -371,6 +372,7 @@ def split(part, fn):
             k = d[a] / (d[a] - d[b])
             v.append(lerp(part.v[a], part.v[b], k)); n.append(unit(lerp(part.n[a], part.n[b], k)))
             u.append(lerp(part.u[a], part.u[b], k)); ao.append(lerp(part.ao[a], part.ao[b], k))
+            uv.append(lerp(uv[a], uv[b], k)); line.append(line[a] if k < 0.5 else line[b])
             w = {}
             for q, r in ((a, 1 - k), (b, k)):
                 for bb, ww in zip(part.bone[q], part.wt[q]):
@@ -392,14 +394,15 @@ def split(part, fn):
         ab, ac = mid(a, b), mid(a, c)
         sides[s[k]].append((a, ab, ac))
         sides[-s[k]] += [(ab, b, c), (ab, c, ac)]
-    V, N, U, A, B, Wt = (np.array(x) for x in (v, n, u, ao, bone, wt))
+    V, N, U, A, B, Wt, T, L = (np.array(x) for x in (v, n, u, ao, bone, wt, uv, line))
     out = []
     for s in (1, -1):
         t = np.array(sides[s], dtype=int).reshape(-1, 3)
         used, inv = np.unique(t, return_inverse=True)
         q = Part(V[used], inv.reshape(-1, 3), N[used], part.pal, U[used]) if len(t) else None
         if q is not None:
-            q.ao, q.bone, q.wt, q.line = A[used], B[used], Wt[used], part.line
+            q.ao, q.bone, q.wt, q.line = A[used], B[used], Wt[used], L[used] if lined else part.line
+            q.uv = None if part.uv is None else T[used]
         out.append(q)
     return out
 

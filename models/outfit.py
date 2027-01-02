@@ -1,21 +1,41 @@
-"""新人物的身體和衣服：看得到的皮膚、polo 衫、百褶裙和裡面的短褲、襪子、球鞋。
+"""人物看得到的皮膚、手，還有下半身的衣服：百褶裙和裡面的短褲、運動短褲、襪子、球鞋。上衣在 tops.py。
 
-皮膚和上衣用底模的網格（vroid.py 搬成遊戲的站姿），其他是這裡做的。衣服底下的身體一律不做。
+皮膚用底模的網格（vroid.py 搬成遊戲的站姿），衣服底下的身體一律不做。
 """
 from drawn import *
 
 
-def under(y0):
-    """底模的高度 → 遊戲站姿的高度"""
-    return float(YS(y0))
-
-
-def bare(P, stand, pal, sleeve=0.226, hem=0.66, neck=1.290):
-    """看得到的皮膚：袖口以外的手臂、短褲以下的腿、領口裡的脖子（數字是底模的座標，都多留一點點在衣服裡面）"""
+def bare(P, stand, pal, sleeve=0.226, hem=0.66, neck=1.290, top=None):
+    """看得到的皮膚：袖口以外的手臂、短褲以下的腿、領口裡的脖子（數字是底模的座標，都多留一點點在衣服裡面）。
+    top：沒有領子的上衣，領口中間的高度（遊戲的座標），鎖骨那裡抹平、往下多留 4 公分"""
     m = vrm().mesh('Body_00_SKIN', 0)
     x, y = np.abs(m['v'][:, 0]), m['v'][:, 1]
-    for mask in ((x > sleeve) & (y > 1.1), (y < hem) & (y > 0.19), (y > neck) & (x < 0.075)):
+    for mask in ((x > sleeve) & (y > 1.1), (y < hem) & (y > 0.19)):
         P.add(part(stand(keep(m, mask)), pal, uv=False))
+    if top is None:
+        P.add(part(stand(keep(m, (y > neck) & (x < 0.075))), pal, uv=False))
+        return
+    q = stand(m)
+    g = keep(q, (q['v'][:, 1] > top - 0.05) & (np.abs(q['v'][:, 0]) < np.where(q['v'][:, 1] > 1.462, 0.116, 0.080)))
+    v, t = g['v'], g['t']
+    _, first, inv = np.unique(np.round(v * 20000).astype(int), axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel()
+    T, w = inv[t], v[first].copy()
+    e = np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1), axis=0)
+    rim = np.unique(np.concatenate(rims(w, T)))
+    k = smoothstep(1.505, 1.475, w[:, 1]) * 0.6
+    k[rim] = 0
+    for _ in range(14):  # 底模的鎖骨是一條很深的折線，卡通的畫法會變成一條黑線
+        s, c = np.zeros_like(w), np.zeros(len(w))
+        for a, b in ((0, 1), (1, 0)):
+            np.add.at(s, e[:, a], w[e[:, b]])
+            np.add.at(c, e[:, a], 1)
+        w += (s / np.maximum(c, 1)[:, None] - w) * k[:, None]
+    w = w - vertex_normals(w, T) * (smoothstep(1.478, 1.445, w[:, 1]) * 0.005)[:, None]  # 藏進衣服裡一點
+    v = w[inv]
+    p = part(dict(g, v=v, n=seam_normals(v, t, v, g['n'] * 0)), pal, uv=False)
+    p.line = np.where(v[:, 1] < 1.475, 0.25, 1.0)
+    P.add(p)
 
 
 def hands(P, stand, pal):
@@ -39,111 +59,11 @@ def rig():
             'handL': {'o': ls((WRR2 + ARM_DIR * PALM) * m), 'y': ls(ARM_DIR * m), 'palm': ls(PALM_DIR * m)}}
 
 
-# ---------------- 上衣 ----------------
+# ---------------- 裙子 ----------------
 WAIST = 1.045  # 裙頭的高度：上衣紮進去
 WAIST_R = (0.1235, 0.0985)  # 裙頭的半寬、前後半厚
 
 
-def tuck(v):
-    """上衣的下襬往裙頭收：裙頭上面鼓一點點"""
-    k = smoothstep(WAIST + 0.130, WAIST + 0.026, v[:, 1])
-    a = np.arctan2(v[:, 0] / WAIST_R[0], (v[:, 2] - 0.0) / WAIST_R[1])
-    to = np.stack([np.sin(a) * (WAIST_R[0] - 0.004), v[:, 1], np.cos(a) * (WAIST_R[1] - 0.004)], 1)
-    return v + (to - v) * k[:, None]
-
-
-def loose(v):
-    """寬鬆的運動服。前面改平：反手引拍時球拍和手會收到身體前面，衣服太鼓就會沉進去。
-    背後從肩胛骨直直垂到裙頭，不跟著後腰凹進去，側面看才不會有一個凹角"""
-    x, y, z = v.T
-    most = np.interp(y, [1.04, 1.10, 1.18, 1.26, 1.32, 1.38, 1.44], [0.098, 0.100, 0.106, 0.110, 0.111, 0.107, 0.105]) * np.sqrt(np.clip(1 - (x / 0.20) ** 2, 0.3, 1))
-    f, k = np.maximum(-z, 0), most * 0.75  # 超過 k 的部分慢慢收，最多到 most
-    g = np.where(f > k, k + (most - k) * (1 - np.exp(-(f - k) / (most - k))), f)
-    z = np.where(z < 0, -lerp(f, g, smoothstep(1.43, 1.37, y)), z)
-    a, r = np.degrees(np.arctan2(np.abs(x), -z)), np.hypot(x, z)  # 0 = 正前面，180 = 正後面
-    hip = 1 / np.hypot(np.sin(np.radians(a)) / (WAIST_R[0] - 0.004), np.cos(np.radians(a)) / (WAIST_R[1] - 0.004))
-    line = lerp(np.interp(a, [90, 105, 120, 135, 150, 180], [0.146, 0.143, 0.134, 0.112, 0.091, 0.078]), hip, np.clip((1.39 - y) / (1.39 - 1.06), 0, 1))
-    out = np.where(r < line, line / np.maximum(r, 1e-3), 1.0)
-    out = lerp(1.0, out, smoothstep(70, 110, a) * smoothstep(1.40, 1.36, y))
-    return np.stack([x * out, y, z * out], 1)
-
-
-def inside(m):
-    """上衣的裡層（袖口、領口往裡面折的那一面）：法線朝著手臂或身體中心的三角形"""
-    v, t = m['v'], m['t']
-    c, n = v[t].mean(1), unit(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]))
-    sleeve = sum(w for k, w in m['w'].items() if k.endswith('UpperArm'))[t].mean(1) > 0.5
-    s = np.stack([np.sign(c[:, 0]), np.ones(len(c)), np.ones(len(c))], 1)
-    a, d = SHR2 * s, unit(ELR2 * s - SHR2 * s)
-    axis = np.where(sleeve[:, None], a + d * ((c - a) * d).sum(1)[:, None], c * vec(0.35, 1, 0))
-    return ((c - axis) * n).sum(1) < 0
-
-
-def folds(mask_size=1024):
-    """底模上衣手繪的皺褶：只留明暗（1 = 不變），針織的紋路和顏色去掉。回傳 (明暗, 深藍色背心的範圍)"""
-    a = np.asarray(vrm().image('F00_001_01_Tops_01').resize((mask_size, mask_size), Image.LANCZOS), float)[..., :3] / 255
-    L = a @ vec(0.30, 0.59, 0.11)
-    knit = smoothstep(0.55, 0.40, blur(L, 1.5))  # 背心是深的、袖子和襯衫是白的
-    flat = lambda q, m, r: blur(q * m, r) / np.maximum(blur(m, r), 1e-3)
-    soft = flat(L, knit, 2.2)
-    dark = soft / np.maximum(flat(L, knit, 40), 0.02)
-    light = blur(L, 1.0) / 0.97
-    return np.clip(lerp(light, dark, knit), 0.55, 1.10), knit
-
-
-def polo(P, stand, sheet, pal, trim, size=(430, 430), sleeve=0.259, panel=True):
-    """白色 polo 衫：領子、袖口和兩側的弧形色塊是 trim 的顏色，前面有門襟和兩顆釦子"""
-    m0 = vrm().mesh('Tops_01_CLOTH')
-    n = 1024
-    pos, hit = baked(m0, (n, n))
-    shade, knit = folds(n)
-    v, u = np.mgrid[0:n, 0:n] / n
-    x, y, z = pos[..., 0], pos[..., 1], pos[..., 2]
-    torso, collar_, inner = v > 0.366, (v < 0.1535) & (u > 0.33) & (u < 0.67), (v > 0.154) & (v < 0.205) & (u > 0.33) & (u < 0.67)
-    inset = (u > 0.487) & (u < 0.575) & (v > 0.205) & (v < 0.482) & (knit < 0.5)
-    k = np.where(torso & ~inset, 0.42 + 0.58 * shade, 0.45 + 0.55 * shade)
-    k = np.where(torso & (y < 0.93), 0.98, k)
-    a = np.ones((n, n, 3)) * lerp(rgb('#aeb9dc'), 1.0, np.clip(k, 0, 1)[..., None])
-    T = rgb(trim)
-    edge = lambda d, w=0.0012: np.clip(d / w * 0.5 + 0.5, 0, 1)
-    paint_ = lambda color, mask: over(a, np.asarray(color) * np.clip(k, 0.55, 1)[..., None], mask)
-    if panel:  # 側面的弧形色塊：腋下窄、往下變寬，往前彎
-        t = np.clip((1.215 - y) / (1.215 - 0.93), 0, 1)
-        sm = lambda q: blur(q * torso, 14) / np.maximum(blur(torso * 1.0, 14), 1e-3)  # 抹平，線才不會跟著三角形轉來轉去
-        z = sm(z)
-        front, rear = -0.020 - 0.050 * t ** 1.5, 0.014 + 0.030 * t ** 1.3  # 照前後的位置切，從側面看才是乾淨的弧線
-        body_ = torso * (np.abs(x) > 0.045)
-        paint_(T, edge(np.minimum(np.minimum(z - front, rear - z), 1.225 - y)) * body_)
-        line_ = np.maximum(edge(0.0013 - np.abs(z - front + 0.0050)), edge(0.0013 - np.abs(rear + 0.0050 - z))) * (y < 1.215) * body_
-        over(a, T * 0.86, line_ * 0.8)
-    cuff = np.abs(x)
-    sl = (v < 0.362) & ~collar_ & ~inner & ~inset
-    paint_(T, edge(cuff - (sleeve - 0.0145)) * sl)
-    over(a, rgb('#9fb0d4'), edge(0.0011 - np.abs(cuff - (sleeve - 0.0185))) * sl * 0.55)
-    paint_(T, collar_ * 1.0)
-    paint_(T * 0.80, inner * 1.0)
-    # 門襟：中間一條直的縫線，兩顆釦子
-    for cy in (1.262, 1.292):
-        d = np.hypot(x + 0.0, y - cy)
-        over(a, T * 0.92, edge(0.0040 - d, 0.0012) * inset)
-        over(a, T * 0.62, edge(0.0011 - np.abs(d - 0.0040), 0.0010) * inset * 0.8)
-    a = np.where(hit[..., None], a, a[hit].mean(0))
-    put = sheet.put(a, *size)
-    m = stand(m0, torso=lambda q: tuck(loose(torso_map(q))))
-    m = keep(dict(m, n=seam_normals(m['v'], m['t'], m0['v'], m0['n'])), m['v'][:, 1] > WAIST - 0.060)  # 底模的三角形有 3～4 公分高，要多留一點在裙頭裡面，才不會有洞
-    inner = inside(m)
-
-    def layer(mask, line):
-        q = faces(m, mask)
-        s = part(q, pal, weights(q, q['v'], sleeve=True, waist=(WAIST + 0.020, 1.24)), line)  # 紮進裙頭的部分跟著骨盆，彎腰時才不會穿出來
-        s.uv = put(q['uv'])
-        return s
-    outer = layer(~inner, 1.0)
-    P.add(outer, layer(inner, 0))  # 裡層不畫外框，不然會從外面透出小黑點
-    return outer
-
-
-# ---------------- 裙子 ----------------
 def pleat_picture(w=48, h=192):
     """一片褶子：左邊被隔壁壓住，有影子；右邊是摺線，亮一點"""
     y, x = np.mgrid[0:h, 0:w]
@@ -300,3 +220,95 @@ def court_shoes(P, main, sole, accent, tris=620):
     for p in parts:
         p.line = 0.75 if p.pal != sole or p is low else 0
         P.add(p, p.mirror(SWAP))
+
+
+# ---------------- 運動短褲 ----------------
+def rims(v, t):
+    """開口的邊：一圈一圈的頂點編號（貼圖接縫兩邊算同一個點），照順序排好，長的在前面"""
+    _, rep, w = np.unique(np.round(v * 20000).astype(int), axis=0, return_index=True, return_inverse=True)
+    T, e = w.ravel()[t], set()
+    for k in range(3):
+        e |= set(zip(T[:, k].tolist(), T[:, (k + 1) % 3].tolist()))
+    after, out = {a: b for a, b in e if (b, a) not in e and a != b}, []
+    while after:
+        a, loop = min(after), []
+        while a in after:
+            loop.append(a)
+            a = after.pop(a)
+        out.append(rep[loop])
+    return sorted(out, key=len, reverse=True)
+
+
+def leg_folds(n=1024):
+    """男生底模長褲手繪的皺褶：只留明暗，皮帶、口袋、燙線盡量抹掉。短褲和長袖都用它"""
+    a = np.asarray(vrm('M').image('M00_001_01_Bottoms_01').resize((n, n), Image.LANCZOS), float)[..., :3] / 255
+    L = a @ vec(0.30, 0.59, 0.11)
+    k = blur(L, 2.0) / np.maximum(blur(L, 30), 0.02)
+    for u in (0.257, 0.137, 0.375, 0.745, 0.863, 0.625):  # 側邊的縫線、中間的燙線：用左右兩邊的顏色蓋過去
+        x = (np.arange(n) + 0.5) / n
+        w = np.exp(-((x - u) / 0.012) ** 4)[None]
+        lo, hi = k[:, int((u - 0.026) * n)][:, None], k[:, int((u + 0.026) * n)][:, None]
+        k = lerp(k, lerp(lo, hi, np.clip((x - u + 0.026) / 0.052, 0, 1)[None]), w)
+    return np.clip(k, 0.55, 1.25)
+
+
+def sport_shorts(P, stand, sheet, pal, inner, hem=0.680, wide=None, size=(330, 132), stripe=None, edge=None, tone=0.55):
+    """寬鬆的運動短褲：底模的長褲剪短、放寬。stripe：(顏色, 半寬) 兩側的直條；edge：下襬的滾邊顏色。回傳那塊網格（上衣的下襬要照它的權重）"""
+    m0 = vrm('M').mesh('Bottoms_01_CLOTH')
+    st = Stand(kind='M')
+    u = m0['uv'][m0['t']].mean(1)
+    m0 = faces(m0, u[:, 1] > 0.0535)
+    q = st(m0)
+    wide = wide or {'F': (0.004, 0.022, 0.016), 'M': (0.000, 0.016, 0.014)}[vrm().tag[0]]  # 腰、大腿、褲口各放寬多少
+
+    def loosen(v):
+        x, y, z = v.T
+        s = np.where(x > 0, 1, -1)
+        add = np.interp(y, [hem, 0.80, 0.90, 1.02], [wide[2] + 0.004, wide[1], wide[0] + 0.004, wide[0] - 0.010])
+        cx = HIPX * s * smoothstep(1.00, 0.84, y)  # 大腿的中心；上面是身體的中心
+        dx, dz = x - cx, z - 0.002
+        r = np.hypot(dx, dz)
+        out = np.stack([cx + dx * (1 + add / np.maximum(r, 0.03)), y, z + dz * add / np.maximum(r, 0.03)], 1)
+        low = smoothstep(0.88, 0.80, y)
+        out[:, 0] = np.where(np.abs(x) < 1e-3, 0, np.where(np.abs(out[:, 0]) < 0.007 * low, 0.007 * s * low, out[:, 0]))  # 兩條褲管中間留一條縫
+        return out
+    v = loosen(q['v'])
+    m = dict(q, v=v, n=seam_normals(v, m0['t'], m0['v'], m0['n']))
+    n = 1024
+    pos, hit = baked(dict(m0), (n, n), v)
+    k = np.clip(1 - tone + tone * leg_folds(n), 0, 1)
+    a = np.ones((n, n, 3)) * lerp(rgb('#aeb9dc'), 1.0, k[..., None])
+    x, y, z = np.abs(pos[..., 0]), pos[..., 1], pos[..., 2]
+    d = lambda c, w=0.0014: np.clip(c / w * 0.5 + 0.5, 0, 1)
+    if stripe:
+        color, half = stripe
+        over(a, rgb(color) * np.clip(k, 0.6, 1)[..., None], d(half - np.abs(z - 0.000)) * (x > HIPX))
+    if edge:
+        over(a, rgb(edge) * np.clip(k, 0.6, 1)[..., None], d(hem + 0.013 - y))
+    over(a, rgb('#7d88b0'), d(0.0011 - np.abs(y - hem - 0.0165)) * 0.45)
+    a = np.where(hit[..., None], a, a[hit].mean(0))
+    vmax = float(m0['uv'][(v[:, 1] > hem - 0.05), 1].max())
+    put = sheet.put(a, *size, (0.018, 0.05, 0.982, vmax))
+    W = {THIGHR: 0, THIGHL: 0, PELVIS: 0}
+    for name, w in m['w'].items():
+        r = side_of(name)
+        b = (THIGHR if r > 0 else THIGHL) if name.endswith(('UpperLeg', 'LowerLeg', 'Foot', 'ToeBase')) else PELVIS
+        W[b] = W[b] + w
+    p = part(m, pal, W)
+    p.uv = put(m['uv'])
+    keep_, _ = split(p, lambda v, n: v[:, 1] - hem)
+    keep_, _ = split(keep_, lambda v, n: 1.035 - v[:, 1])
+    P.add(keep_)
+    # 褲口的厚度和裡面：不然從下面看進去是空的
+    for s in (1, -1):
+        loop = [l for l in rims(keep_.v, keep_.t) if keep_.v[l, 1].max() < hem + 0.01 and keep_.v[l, 0].mean() * s > 0][0]
+        o = keep_.v[loop]
+        c = o.mean(0)
+        into = lambda by, up: np.stack([o[:, 0] + (c[0] - o[:, 0]) * by, o[:, 1] + up, o[:, 2] + (c[2] - o[:, 2]) * by], 1)
+        g = loft([o, into(0.05, 0.0005), into(0.07, 0.030), into(0.10, 0.100)], None, None, pal=inner)
+        if (g.n * (g.v - c) * vec(1, 0, 1)).sum() > 0:
+            g = Part(g.v, g.t[:, ::-1].copy(), pal=inner)
+        g.bone, g.wt = np.tile(keep_.bone[loop], (4, 1)), np.tile(keep_.wt[loop], (4, 1))
+        g.line = 0
+        P.add(g)
+    return keep_
