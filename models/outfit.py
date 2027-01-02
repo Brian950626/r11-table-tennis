@@ -252,14 +252,14 @@ def leg_folds(n=1024):
     return np.clip(k, 0.55, 1.25)
 
 
-def sport_shorts(P, stand, sheet, pal, inner, hem=0.680, wide=None, size=(330, 132), stripe=None, edge=None, tone=0.55):
-    """寬鬆的運動短褲：底模的長褲剪短、放寬。stripe：(顏色, 半寬) 兩側的直條；edge：下襬的滾邊顏色。回傳那塊網格（上衣的下襬要照它的權重）"""
+def sport_shorts(P, stand, sheet, pal, inner, hem=0.680, wide=None, size=(330, 132), color=None, stripe=None, edge=None, tone=0.55):
+    """寬鬆的運動短褲：底模的長褲剪短、放寬。color：布的顏色（pal 用白的，直條才可以比布亮）　stripe：(顏色, 半寬) 兩側的直條；edge：下襬的滾邊顏色。回傳那塊網格（上衣的下襬要照它的權重）"""
     m0 = vrm('M').mesh('Bottoms_01_CLOTH')
     st = Stand(kind='M')
     u = m0['uv'][m0['t']].mean(1)
     m0 = faces(m0, u[:, 1] > 0.0535)
     q = st(m0)
-    wide = wide or {'F': (0.004, 0.022, 0.016), 'M': (0.000, 0.016, 0.014)}[vrm().tag[0]]  # 腰、大腿、褲口各放寬多少
+    wide = wide or {'F': (-0.006, 0.022, 0.016), 'M': (0.000, 0.016, 0.014)}[vrm().tag[0]]  # 腰、大腿、褲口各放寬多少
 
     def loosen(v):
         x, y, z = v.T
@@ -277,15 +277,15 @@ def sport_shorts(P, stand, sheet, pal, inner, hem=0.680, wide=None, size=(330, 1
     n = 1024
     pos, hit = baked(dict(m0), (n, n), v)
     k = np.clip(1 - tone + tone * leg_folds(n), 0, 1)
-    a = np.ones((n, n, 3)) * lerp(rgb('#aeb9dc'), 1.0, k[..., None])
+    a = dyed(color or '#ffffff', k)
     x, y, z = np.abs(pos[..., 0]), pos[..., 1], pos[..., 2]
     d = lambda c, w=0.0014: np.clip(c / w * 0.5 + 0.5, 0, 1)
     if stripe:
         color, half = stripe
-        over(a, rgb(color) * np.clip(k, 0.6, 1)[..., None], d(half - np.abs(z - 0.000)) * (x > HIPX))
+        over(a, dyed(color, k), d(half - np.abs(z - 0.000)) * (x > HIPX))
     if edge:
-        over(a, rgb(edge) * np.clip(k, 0.6, 1)[..., None], d(hem + 0.013 - y))
-    over(a, rgb('#7d88b0'), d(0.0011 - np.abs(y - hem - 0.0165)) * 0.45)
+        over(a, dyed(edge, k), d(hem + 0.013 - y))
+    over(a, rgb(color or '#c8cfea') * 0.62, d(0.0011 - np.abs(y - hem - 0.0165)) * 0.45)
     a = np.where(hit[..., None], a, a[hit].mean(0))
     vmax = float(m0['uv'][(v[:, 1] > hem - 0.05), 1].max())
     put = sheet.put(a, *size, (0.018, 0.05, 0.982, vmax))

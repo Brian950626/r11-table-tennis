@@ -1825,7 +1825,7 @@ button { font: inherit; color: inherit; }
   // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
   const V3 = window.R11View3D || null;
   // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
-  const MODELS = { base: '01fd6185', classic: '1b7d13aa', sakura: '19845a69', blaze: 'fdee34e2', neko: '79fd63a0', kage: 'b86ac435', shizuka: '90d1bfdc', kaze: '2a865701', nemu: 'c7255c72' };
+  const MODELS = { base: '01fd6185', classic: '1b7d13aa', sakura: '8c6dc6e6', blaze: 'fdee34e2', neko: '0506aa32', kage: 'b86ac435', shizuka: '3a5c2a58', kaze: '1f1e69b2', nemu: 'c7255c72' };
   const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
   try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
   const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度

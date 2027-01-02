@@ -818,9 +818,9 @@ console.log('\n新的人物');
     ok(worst.size < 0.15, `${name}：手臂沒有被拉長或壓扁（最多 ${(worst.size * 100).toFixed(1)}%）`);
     ok(worst.twist < 5, `${name}：手腕只會彎，扭轉都在前臂（手腕最多扭 ${worst.twist.toFixed(1)} 度）`);
     ok(worst.thin > 0.6, `${name}：手翻過來時前臂不會像糖果紙一樣扭細（最細的地方還有原本的 ${(worst.thin * 100).toFixed(0)}%）`);
-    // ---- 上衣：不能比共用的身體鼓太多（反手引拍時手和球拍收在身體前面，會沉進去），紮進裙頭的部分要跟著骨盆（不然彎腰時會穿出來） ----
+    // ---- 上衣：不能比共用的身體鼓太多（反手引拍時手和球拍收在身體前面，會沉進去）。紮進裙頭的部分要跟著骨盆（不然彎腰時會穿出來），放在短褲外面的下襬要跟著短褲 ----
     const waist = +(read('models/outfit.py').match(/^WAIST = ([\d.]+)/m) || [])[1], chest = (i) => [0, 1, 2, 3].reduce((s, k) => s + (m.bone[i * 4 + k] === V.ID.chest ? m.wt[i * 4 + k] / 255 : 0), 0), at0 = (i, k) => m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k], body = [...Array(m.n).keys()].filter((i) => chest(i) > 0.02 && m.colors[m.pal[i] & 31][2] === 0), front = Math.max(...body.filter((i) => chest(i) > 0.5 && at0(i, 1) > 1.1 && at0(i, 1) < 1.38).map((i) => -at0(i, 2)));
-    ok(body.length > 200 && front < 0.115 && body.every((i) => at0(i, 1) > waist), `${name}：上衣前面只凸出 ${(front * 100).toFixed(1)} 公分，裙頭（${waist} 公尺）以下的部分跟著骨盆`);
+    const tail = r.skirt ? waist : 0.95; ok(body.length > 200 && front < 0.115 && body.every((i) => at0(i, 1) > tail), `${name}：上衣前面只凸出 ${(front * 100).toFixed(1)} 公分，${r.skirt ? '裙頭' : '下襬'}（${tail} 公尺）以下的部分跟著骨盆和腿`);
     // ---- 裙子：腰下面一圈，第 0 片在正前面，往右手邊數 ----
     if (r.skirt) {
       ok(holes.length > 250 && Math.max(...holes) < 1, `${name}：打兩局，大腿沒有把裙子穿破（看了 ${holes.length} 格的正面和兩側，破洞最大 ${Math.max(...holes).toFixed(1)} 平方公分）`);

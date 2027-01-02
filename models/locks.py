@@ -239,9 +239,12 @@ class Locks:
         hit = tree.ray_cast(Vector(p + n * 0.3), Vector(-n))
         return (np.array(hit[0]) if hit[0] is not None else p) + n * lift, n
 
-    def cap(self, pal=None, out=0.003):
-        """貼著頭皮的那一層（底模的髮際線）"""
+    def cap(self, pal=None, out=0.003, low=None):
+        """貼著頭皮的那一層（底模的髮際線）。low(方位角 -180～180)：髮際線最低到哪裡，梳起來的頭髮才看得到後頸"""
         m0 = vrm().mesh('HairBack')
+        if low:
+            v = self.stand.head_map(m0['v'])
+            m0 = keep(m0, v[:, 1] > low(np.degrees(np.arctan2(v[:, 0], -(v[:, 2] - self.sk.c[2]))), v[:, 1]))
         v = self.stand.head_map(m0['v'])
         n = seam_normals(v, m0['t'], m0['v'], m0['n'])
         m = dict(m0, v=v + n * out, n=n)

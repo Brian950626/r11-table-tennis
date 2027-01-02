@@ -14,14 +14,20 @@ def tuck(v):
     return v + (to - v) * k[:, None]
 
 
+def flat_front(v, most):
+    """前面不要太鼓：most 是每個高度最多凸出多少，超過四分之三的部分慢慢收"""
+    x, y, z = v.T
+    most = np.interp(y, [1.04, 1.10, 1.18, 1.26, 1.32, 1.38, 1.44], most) * np.sqrt(np.clip(1 - (x / 0.20) ** 2, 0.3, 1))
+    f, k = np.maximum(-z, 0), most * 0.75
+    g = np.where(f > k, k + (most - k) * (1 - np.exp(-(f - k) / (most - k))), f)
+    return np.stack([x, y, np.where(z < 0, -lerp(f, g, smoothstep(1.43, 1.37, y)), z)], 1)
+
+
 def loose(v):
     """寬鬆的運動服。前面改平：反手引拍時球拍和手會收到身體前面，衣服太鼓就會沉進去。
     背後從肩胛骨直直垂到裙頭，不跟著後腰凹進去，側面看才不會有一個凹角"""
+    v = flat_front(v, [0.098, 0.100, 0.106, 0.110, 0.111, 0.107, 0.105])
     x, y, z = v.T
-    most = np.interp(y, [1.04, 1.10, 1.18, 1.26, 1.32, 1.38, 1.44], [0.098, 0.100, 0.106, 0.110, 0.111, 0.107, 0.105]) * np.sqrt(np.clip(1 - (x / 0.20) ** 2, 0.3, 1))
-    f, k = np.maximum(-z, 0), most * 0.75  # 超過 k 的部分慢慢收，最多到 most
-    g = np.where(f > k, k + (most - k) * (1 - np.exp(-(f - k) / (most - k))), f)
-    z = np.where(z < 0, -lerp(f, g, smoothstep(1.43, 1.37, y)), z)
     a, r = np.degrees(np.arctan2(np.abs(x), -z)), np.hypot(x, z)  # 0 = 正前面，180 = 正後面
     hip = 1 / np.hypot(np.sin(np.radians(a)) / (WAIST_R[0] - 0.004), np.cos(np.radians(a)) / (WAIST_R[1] - 0.004))
     line = lerp(np.interp(a, [90, 105, 120, 135, 150, 180], [0.146, 0.143, 0.134, 0.112, 0.091, 0.078]), hip, np.clip((1.39 - y) / (1.39 - 1.06), 0, 1))
@@ -122,13 +128,33 @@ LOOSE = {
 }
 
 
+class At:
+    """貼圖上每一點在身上的哪裡（公尺，站姿的座標；左手換算成右手）：x、y、z，arm：沿著手臂離肩膀多遠，top：在手臂的外側上面多少（負的是靠身體那一面）"""
+
+    def __init__(self, pos):
+        self.x, self.y, self.z = np.moveaxis(pos, -1, 0)
+        q = np.stack([np.abs(self.x), self.y, self.z], -1) - SHR2
+        self.arm, self.top = q @ ARM_DIR, q @ -PALM_DIR
+
+
+# 長袖的粗細：離肩膀多遠、半徑。手肘附近一圈寬一圈窄，是彎手時擠出來的皺褶；手腕那裡先鼓起來再收進袖口
+SLEEVE = [(0.06, 0.0660), (0.17, 0.0610), (0.205, 0.0585), (0.235, 0.0580), (0.252, 0.0545), (0.268, 0.0575), (0.285, 0.0535), (0.310, 0.0540), (0.350, 0.0510), (0.395, 0.0480), (0.435, 0.0480), (0.465, 0.0485), (0.482, 0.0410)]
+
+
+def fore_weights(s, side=1):
+    """袖子在離肩膀 s 的地方跟著哪些骨頭：上臂 → 手肘 → 前臂（扭轉分成兩段，跟皮膚一樣，只是不跟著手）"""
+    a, f, tw, wr, sw = (ARMR, FORER, TWR, WRR, SWR) if side > 0 else (ARML, FOREL, TWL, WRL, SWL)
+    k, up, t = smoothstep(UPPER - 0.030, UPPER + 0.030, s), smoothstep(0.04, 0.20, s), np.clip((s - UPPER) / FORE, 0, 1)
+    return {sw: (1 - k) * (1 - up), a: (1 - k) * up, f: k * np.clip(1 - 2 * t, 0, 1), tw: k * (1 - np.abs(2 * t - 1)), wr: k * np.clip(2 * t - 1, 0, 1)}
+
+
 class Top:
     """沒有領子的上衣：背心補上 V 字的洞當身體，襯衫的袖子當袖子。
-    neck：領口中間的高度　round_：圓領（不然是 V 領）　hem：下襬的高度（None：紮進裙頭）　grow：比 LOOSE 寬多少（連帽衫）
-    sleeve：短袖到離肩膀多遠（None：長袖，另外用 long() 接下去）"""
+    neck：領口中間的高度　round_：圓領（不然是 V 領）　hem：下襬的高度（None：紮進裙頭）　grow：比 LOOSE 寬多少（連帽衫）　long：長袖"""
 
-    def __init__(self, P, stand, sheet, pal, neck=1.410, round_=False, hem=None, grow=0.0, rows=None, size=(430, 430), crease=0.58):
-        self.P, self.stand, self.sheet, self.pal, self.hem = P, stand, sheet, pal, hem
+    def __init__(self, P, stand, sheet, pal, neck=1.410, round_=False, hem=None, grow=0.0, rows=None, size=(430, 430), crease=0.58, long=False, waist=None):
+        self.P, self.stand, self.sheet, self.pal, self.hem, self.long = P, stand, sheet, pal, hem, long
+        self.waist = waist or ((WAIST + 0.020, 1.24) if hem is None else (0.99, 1.22))  # 從哪個高度開始換成跟著胸口
         m0 = vrm().mesh('Tops_01_CLOTH')
         ids = pieces(m0)
         kind = {}
@@ -142,6 +168,9 @@ class Top:
         v = b0['v']
         cap = (np.abs(v[:, 0]) < 0.02) & (np.abs(v[:, 2]) < 0.05) & (v[:, 1] < v[:, 1].min() + 0.05)
         b0 = faces(b0, ~cap[b0['t']].any(1))
+        q, t = stand(b0)['v'], b0['t']  # V 領往裡面折的那一小條也拿掉，補的布才會跟表面接平
+        c, n = q[t].mean(1), unit(np.cross(q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]]))
+        b0 = faces(b0, ~((np.abs(c[:, 0]) < 0.085) & (c[:, 1] > 1.36) & (n[:, 0] * np.sign(c[:, 0]) < -0.5)))
         self.rows = np.array(rows or LOOSE[vrm().tag[0]], float)
         self.grow = grow
         fit = (lambda q: tuck(loose(q))) if hem is None else self.drape
@@ -155,6 +184,8 @@ class Top:
         move = lambda m: (lambda q: dict(q, n=seam_normals(q['v'], q['t'], m['v'], m['n']), v0=m['v']))(stand(m, torso=torso))
         self.body = self.fill(move(b0), neck, round_)
         self.sleeves = [move(faces(m0, (k == 'sleeve') & ((m0['v'][m0['t']].mean(1)[:, 0] > 0) == (s > 0)))) for s in (1, -1)]
+        if long:
+            self.sleeves = [self.slim_sleeve(m, side) for m, side in zip(self.sleeves, (1, -1))]
         for m, side in zip(self.sleeves, (1, -1)):
             self.sew(m, side)
         self.inner = [move(faces(m0, (k == n))) for n in ('rim', 'lining')]
@@ -176,15 +207,77 @@ class Top:
         p, d = baked(self.patch, (n, n))
         self.pos = np.where((d & ~used)[..., None], p, self.pos)
         self.hit |= d
-        self.k = np.clip(1 - crease + crease * shade, 0, 1)
-        self.on = {'body': up, 'sleeve': ~up, None: np.ones((n, n), bool)}
-        self.a = np.ones((n, n, 3)) * lerp(rgb('#aeb9dc'), 1.0, self.k[..., None])
-        self.size = size
+        k = np.clip(1 - crease + crease * shade, 0, 1)
+        self.size, self.pics = size, []  # 每一張貼圖：顏色、皺褶的明暗、每一點在身上的哪裡、哪些地方是身體或袖子
+        self.pics.append(dict(a=dyed('#ffffff', k), k=k, at=At(self.pos), on={'body': up, 'sleeve': ~up, None: np.ones((n, n), bool)}))
         self.leg = None  # 短褲：下襬的權重照它的
+        if long:
+            self.far = [self.lower(m, side) for m, side in zip(self.sleeves, (1, -1))]
+            H, W = 400, 320
+            pos = baked(self.far[0], (W, H))[0]
+            arm = At(pos).arm
+            from scipy.ndimage import map_coordinates
+            gu, gv = np.meshgrid((np.arange(W) + 0.5) / W, np.zeros(H))
+            gv = np.interp(arm, [0.16, UPPER, UPPER + FORE], [0.42, 0.56, 0.93])
+            k = np.clip(1 - crease * 0.9 + crease * 0.9 * map_coordinates(leg_folds(1024), [gv * 1024, (0.021 + 0.459 * gu) * 1024], order=1, mode='nearest'), 0, 1)
+            k = lerp(1.0, k, smoothstep(0.165, 0.215, arm))
+            one = np.ones((H, W), bool)
+            self.pics.append(dict(a=dyed('#ffffff', k), k=k, at=At(pos), on={'body': ~one, 'sleeve': one, None: one}))
+
+    def slim_sleeve(self, m, side):
+        """長袖：短袖那一段往袖口慢慢收窄，才接得上下面那一段"""
+        s = vec(side, 1, 1)
+        q = m['v'] * s - SHR2
+        arm = q @ ARM_DIR
+        r = q - arm[:, None] * ARM_DIR
+        far = np.linalg.norm(r, axis=1)
+        to = np.interp(arm, *np.array(SLEEVE).T)
+        k = smoothstep(0.05, 0.16, arm) * 0.85
+        v = (SHR2 + arm[:, None] * ARM_DIR + r * (lerp(far, to, k) / np.maximum(far, 1e-6))[:, None]) * s
+        return dict(m, v=v, n=seam_normals(v, m['t'], m['v0'], m['n']))
+
+    def lower(self, m, side):
+        """長袖：從短袖的袖口接到手腕。第一圈的位置、法線跟短袖的袖口一樣，看不出接縫"""
+        s = vec(side, 1, 1)
+        end = max(rims(m['v0'], m['t']), key=lambda l: abs(m['v'][l, 0].mean()))
+        q = m['v'][end] * s - SHR2
+        arm = q @ ARM_DIR
+        r = q - arm[:, None] * ARM_DIR
+        th = np.arctan2(r[:, 2], r @ -PALM_DIR)  # 0：外側，±180 度：靠身體那一面（貼圖的接縫在這裡）
+        o = np.argsort(th)
+        end, arm, th, far = end[o], arm[o], th[o], np.linalg.norm(r, axis=1)[o]
+        K, a0 = len(end), th.mean() - np.pi * (len(end) - 1) / len(end)
+        S = np.array([x[0] for x in SLEEVE if x[0] > arm.max() + 0.010])
+        R = np.interp(S, *np.array(SLEEVE).T)
+        V, U = [], []
+        for i in range(len(S) + 1):
+            for j in range(K + 1):
+                a, t = th[j % K] + TAU * (j // K), a0 + TAU * j / K
+                if i == 0:
+                    d, x = far[j % K], arm[j % K]
+                else:
+                    f = min(1.0, i / 3)
+                    a, x, d = lerp(a, t, f), S[i - 1], lerp(far[j % K], R[i - 1], f)
+                V.append((SHR2 + ARM_DIR * x + (-PALM_DIR * np.cos(a) + vec(0, 0, 1) * np.sin(a)) * d) * s)
+                U.append((j / K, (x - arm.min()) / (S[-1] - arm.min())))
+        C = K + 1
+        T = np.array([t for i in range(len(S)) for j in range(K) for t in ((i * C + j, i * C + j + 1, i * C + C + j + 1), (i * C + j, i * C + C + j + 1, i * C + C + j))])
+        V = np.array(V)
+        mid = V[T].mean(1)
+        ax = (SHR2 + ((mid * s - SHR2) @ ARM_DIR)[:, None] * ARM_DIR) * s
+        if (np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]) * (mid - ax)).sum() < 0:
+            T = T[:, ::-1]
+        # 法線：跟短袖一起算，接縫才看不出來
+        both, tri = np.concatenate([m['v'], V]), np.concatenate([m['t'], T + len(m['v'])])
+        n = seam_normals(both, tri, both, np.zeros_like(both))
+        for i in end:
+            same = np.abs(m['v0'] - m['v0'][i]).max(1) < 1e-4
+            m['n'][same] = n[i]
+        return dict(v=V, n=n[len(m['v']):], uv=np.array(U), t=T, w={}, morph={})
 
     def drape(self, v):
         """從胸口直直垂下來；底模的起伏留一點點，當作衣服的皺褶"""
-        x, y, z = v.T
+        x, y, z = flat_front(v, [0.130, 0.122, 0.114, 0.1105, 0.109, 0.106, 0.105]).T
         a, r = np.arctan2(x, -z), np.hypot(x, z)
         y0 = np.interp(a, *self.rim)
         y = np.where(y < 1.14, self.hem + (y - y0) * (1.14 - self.hem) / (1.14 - y0), y)
@@ -263,22 +356,25 @@ class Top:
         self.loop = np.concatenate([front, back, (front * vec(-1, 1, 1))[:0:-1]])
         return out
 
-    # ---- 上色：d 是「在裡面多深」（公尺，站姿的座標），邊緣會抹平 ----
-    def paint(self, color, d, where=None, w=0.0014, fade=1.0):
-        over(self.a, rgb(color) * np.clip(self.k, 0.55, 1)[..., None], np.clip(d / w * 0.5 + 0.5, 0, 1) * self.on[where] * fade)
+    # ---- 上色：f(At) 是「在裡面多深」（公尺，站姿的座標），邊緣會抹平 ----
+    def paint(self, color, f=None, where=None, w=0.0014, fade=1.0):
+        for p in self.pics:
+            d = f(p['at']) if f else 1
+            over(p['a'], dyed(color, p['k']), np.clip(d / w * 0.5 + 0.5, 0, 1) * p['on'][where] * fade)
 
-    def line(self, color, d, where=None, half=0.0012, fade=0.5):
-        """一條細線（縫線）：d = 0 的地方"""
-        over(self.a, rgb(color), np.clip((half - np.abs(d)) / 0.0012 * 0.5 + 0.5, 0, 1) * self.on[where] * fade)
-
-    def along(self):
-        """貼圖上每一點離肩膀多遠（沿著手臂）"""
-        q = self.pos * np.stack([np.sign(self.pos[..., 0]), *np.ones((2, *self.pos.shape[:2]))], -1)
-        return (q - SHR2) @ ARM_DIR
+    def line(self, color, f, where=None, half=0.0012, fade=0.5):
+        """一條細線（縫線）：f = 0 的地方"""
+        for p in self.pics:
+            over(p['a'], rgb(color), np.clip((half - np.abs(f(p['at']))) / 0.0012 * 0.5 + 0.5, 0, 1) * p['on'][where] * fade)
 
     # ---- 變成網格 ----
     def skin(self, m, sleeve):
-        W = weights(m, m['v'], sleeve=True, waist=(WAIST + 0.020, 1.24) if self.hem is None else (0.99, 1.22))
+        W = weights(m, m['v'], sleeve=True, waist=self.waist)
+        if sleeve and self.long:  # 長袖：往手肘慢慢換成會自轉的上臂，手肘那裡才接得起來
+            s = (m['v'] * vec(1 if sleeve > 0 else -1, 1, 1) - SHR2) @ ARM_DIR
+            sw, arm = (SWR, ARMR) if sleeve > 0 else (SWL, ARML)
+            k = smoothstep(0.04, 0.20, s)
+            W[arm], W[sw] = W.get(arm, 0) + W[sw] * k, W[sw] * (1 - k)
         if self.leg is not None and not sleeve:  # 下襬照裡面的短褲動，抬腿時褲子才不會從衣服裡穿出來
             from scipy.spatial import cKDTree
             k, i = smoothstep(1.06, 0.95, m['v'][:, 1]), cKDTree(self.leg.v).query(m['v'])[1]
@@ -287,12 +383,13 @@ class Top:
                 W[b] = W.get(b, 0) + k * (self.leg.wt[i] * (self.leg.bone[i] == b)).sum(1)
         return W
 
-    def build(self, sleeve_pal=None, cut=None):
-        """身體、兩隻袖子 → Part，再加上裡層。回傳身體那一塊（號碼要貼在上面）"""
-        a = np.where(self.hit[..., None], self.a, self.a[self.hit].mean(0))
-        self.put = self.sheet.put(a, *self.size)
+    def build(self, sleeve_pal=None):
+        """身體、兩隻袖子、袖子的裡層 → Part，加到人身上。回傳身體那一塊（號碼要貼在上面）"""
+        a = self.pics[0]['a']
+        self.put = self.sheet.put(np.where(self.hit[..., None], a, a[self.hit].mean(0)), *self.size)
+        pal = self.pal if sleeve_pal is None else sleeve_pal
 
-        def one(m, pal, line, sleeve=False):
+        def one(m, pal, line, sleeve=0):
             q = part(m, pal, self.skin(m, sleeve), line)
             q.uv = self.put(m['uv'])
             return q
@@ -300,9 +397,53 @@ class Top:
         if self.hem is None:
             body = keep(body, body['v'][:, 1] > WAIST - 0.060)
         self.front = one(body, self.pal, 1.0)
-        self.arms = [one(m, self.pal if sleeve_pal is None else sleeve_pal, 1.0, True) for m in self.sleeves]
-        self.back = [one(m, self.pal, 0, True) for m in self.inner]
+        self.arms = [one(m, pal, 1.0, side) for m, side in zip(self.sleeves, (1, -1))]
+        if self.long:
+            put = self.sheet.put(self.pics[1]['a'], 128, 176)
+            for m, side in zip(self.far, (1, -1)):
+                q = Part(m['v'], m['t'], m['n'], pal)
+                q.uv, q.line = put(m['uv']), 1.0
+                self.arms.append(q.skin(fore_weights((m['v'] * vec(side, 1, 1) - SHR2) @ ARM_DIR, side)))
+        else:
+            self.arms += [one(m, self.pal, 0, 1 if m['v'][:, 0].mean() > 0 else -1) for m in self.inner]
+        self.P.add(self.front, *self.arms)
         return self.front
+
+    # ---- 羅紋：袖口、下襬 ----
+    def cuffs(self, pal, at=0.505, width=0.036, r=0.0330, thick=0.0042, K=16):
+        """長袖的袖口：收進手腕的羅紋"""
+        uv = ribbed(self.sheet)
+        for side in (1, -1):
+            p = arm_ring(pal, at, r, width, thick, K, 1, lambda v: fore_weights((v - SHR2) @ ARM_DIR))
+            p.uv = uv(np.column_stack([np.tile(np.arange(K) % 2, len(p.v) // K), np.linspace(0, 1, len(p.v))]))
+            p.line = 0.5
+            self.P.add(p if side > 0 else p.mirror(SWAP2))
+
+    def band(self, pal, height=0.034, out=0.0035, tuck_=0.005, line=0.5):
+        """下襬的羅紋：接在衣服下緣的一圈，比衣服窄一點，衣服才會鼓鼓的蓋在上面"""
+        f = self.front
+        loop = min(rims(f.v, f.t), key=lambda l: f.v[l, 1].mean())
+        o, K = f.v[loop], len(loop)
+        n = unit(np.cross(np.roll(o, -1, 0) - np.roll(o, 1, 0), vec(0, 1, 0)) * vec(1, 0, 1))
+        n = n if (n * (o - o.mean(0))).sum() > 0 else -n
+        at = lambda by, up: o * vec(1, 0, 1) + vec(0, o[:, 1].mean(), 0) + n * by + vec(0, up, 0)
+        g = loft([at(-0.004, 0.010), at(out, 0.001), at(out - tuck_ * 0.6, -height * 0.5), at(out - tuck_, -height + 0.002), at(-tuck_ - 0.003, -height), at(-tuck_ - 0.004, -height + 0.020)], None, None, pal=pal)
+        if (g.n[K:3 * K] * np.tile(n, (2, 1))).sum() < 0:
+            g = Part(g.v, g.t[:, ::-1].copy(), pal=pal)
+        g.bone, g.wt = np.tile(f.bone[loop], (6, 1)), np.tile(f.wt[loop], (6, 1))
+        g.uv = ribbed(self.sheet)(np.column_stack([np.tile(np.arange(K) % 2, 6), np.repeat([0, 0.1, 0.5, 0.9, 1, 1], K)]))
+        g.line = np.repeat([0.25, line, line, line, 0.25, 0.25], K)
+        self.P.add(g)
+        return g
+
+
+def ribbed(sheet):
+    """羅紋的貼圖（一條一條直的），每張大圖只放一次"""
+    if not hasattr(sheet, 'rib'):
+        x = (np.arange(96) + 0.5) / 96
+        k = 0.90 + 0.10 * np.cos(x * TAU * 4)
+        sheet.rib = sheet.put(np.repeat(np.tile(k, (24, 1))[..., None], 3, 2), 48, 12)
+    return sheet.rib
 
 
 def snap_to(target):
@@ -361,6 +502,30 @@ def neckband(loop, target, pal, width=0.015, lift=0.0036, inner=0.030, K=32, bon
         p = Part(v, t[:, ::-1].copy(), pal=pal)
     p.line = np.repeat([0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25], K)
     return p.rigid(CHEST) if bones is None else p.skin(bones(p.v))
+
+
+def stand_collar(loop, target, pal, height=0.036, lean=0.45, thick=0.0042, K=30, gap=0.0, drop=0.008):
+    """立領：從領口往上圍著脖子的一圈，往脖子靠一點。lean：上緣往脖子收多少　gap：前面中間敞開多寬（公尺，拉鍊拉開一點）　drop：前面比後面低多少"""
+    P = np.concatenate([loop, loop[:1]])
+    d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    s = np.linspace(0, d[-1], K + 1)[:-1]
+    at = np.stack([np.interp(s, d, P[:, i]) for i in range(3)], 1)
+    for _ in range(2):
+        at = (at * 2 + np.roll(at, 1, 0) + np.roll(at, -1, 0)) / 4
+    a = np.arctan2(at[:, 0], -(at[:, 2] - 0.004))
+    top = np.stack([np.sin(a) * 0.0560, np.zeros(K), 0.004 - np.cos(a) * 0.0600], 1)  # 脖子外面一圈
+    f = (1 + np.cos(a)) / 2  # 1：正前面
+    out = unit((at - top) * vec(1, 0, 1)) * 0 + unit(np.stack([np.sin(a), np.zeros(K), -np.cos(a)], 1))
+
+    def ring(h, o):  # h：往上幾成，o：往外多少
+        p = lerp(at, top + vec(0, 1, 0) * at[:, 1:2], lean * h)
+        return p + vec(0, 1, 0) * (h * (height - drop * f))[:, None] + out * o + vec(0, 1, 0) * (gap * 0)
+    rings = [ring(-0.28, 0.002), ring(0.02, thick), ring(0.5, thick * 1.05), ring(0.95, thick), ring(1.0, thick * 0.35), ring(0.97, -0.0012), ring(0.45, -0.001), ring(-0.15, 0.001)]
+    g = loft(rings, None, None, pal=pal)
+    if (g.n[K:3 * K] * np.tile(out, (2, 1))).sum() < 0:
+        g = Part(g.v, g.t[:, ::-1].copy(), pal=pal)
+    g.line = np.repeat([0.25, 0.5, 0.75, 0.75, 0.75, 0.5, 0.25, 0.25], K)
+    return g.rigid(CHEST)
 
 
 def arm_ring(pal, at, r, width, thick=0.0032, K=18, side=1, bones=None, squash=(1, 1), c=None):

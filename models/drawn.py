@@ -30,6 +30,13 @@ def blur(a, r):
     return gaussian_filter(a, (r, r) + (0,) * (a.ndim - 2), mode='nearest')
 
 
+def dyed(color, k, cool='#aeb9dc'):
+    """布料的顏色加上皺褶的明暗 k（1 = 不變）：白色往藍灰色變暗，鮮豔的顏色往自己的深色變暗，才不會灰灰髒髒的"""
+    c = rgb(color)
+    sat = min(1.0, 1.6 * (c.max() - c.min()) / max(c.max(), 1e-3))
+    return c * lerp(lerp(rgb(cool), np.maximum(c * 0.85, 0.12), sat), 1.0, np.clip(k, 0, 1)[..., None])
+
+
 def over(a, color, mask):
     """把顏色照遮罩疊上去"""
     a[..., :3] += (np.asarray(color, float) - a[..., :3]) * np.clip(mask, 0, 1)[..., None]
@@ -107,8 +114,8 @@ def face_skin(skin, blush, cheeks=0.5):
     return a * (rgb(skin) ** 0)  # 膚色由調色盤乘上去
 
 
-def iris(size, light, main, dark, ink, pupil):
-    """眼珠：上深下亮，外圈一條深色的線，上面蓋著睫毛的影子，兩點反光。四倍大畫好再縮小"""
+def iris(size, light, main, dark, ink, pupil, slim=0.86):
+    """眼珠：上深下亮，外圈一條深色的線，上面蓋著睫毛的影子，兩點反光。四倍大畫好再縮小。slim：瞳孔多寬（貓眼睛細細的）"""
     n = size * 4
     y, x = np.mgrid[0:n, 0:n]
     x, y = (x + 0.5) / n * 2 - 1, (y + 0.5) / n * 2 - 1
@@ -123,7 +130,7 @@ def iris(size, light, main, dark, ink, pupil):
     ang = np.arctan2(y, x)  # 虹膜往外的細紋
     ray = 0.5 + 0.5 * np.sin(ang * 26 + 2.2 * np.sin(ang * 5))
     over(a, bot, ray * smoothstep(0.30, 0.55, r) * (1 - smoothstep(0.66, 0.86, r)) * smoothstep(-0.25, 0.6, y) * 0.38)
-    over(a, rgb(pupil), aa(0.36 - np.hypot(x / 0.86, (y + 0.02) / 1.02)))
+    over(a, rgb(pupil), aa((0.36 - np.hypot(x / slim, (y + 0.02) / (1.02 if slim > 0.6 else 1.45))) * min(1, slim / 0.86)))
     over(a, bot, aa(0.20 - np.hypot(x / 2.0, (y - 0.56) / 0.72), 0.05) * 0.55)  # 下緣的亮光
     over(a, rgb(ink), smoothstep(0.80, 0.90, r + 0.05 * smoothstep(0.1, -0.9, y)))
     over(a, rgb(ink), smoothstep(-0.28, -0.95, y) * 0.72)  # 上眼皮的影子
@@ -170,6 +177,16 @@ def bigger(v, k=1.14, tilt=0.0, tall=1.0):
     return out
 
 
+def cat_mouth(m):
+    """貓的嘴巴：兩個小小的弧線，中間和嘴角往上（底模的嘴巴半寬 1.27 公分）"""
+    v = m['v']
+    d = v - vrm().head
+    X, y = np.abs(d[:, 0]) / 0.0127, d[:, 1]
+    upper = (m['morph']['MTH_A'][:, 1] > 0.0002) & (np.abs(y) < 0.0012) if 'MTH_A' in m['morph'] else 0  # 上唇往下蓋一點，中間才不會有縫
+    k = np.exp(-(y / 0.0075) ** 2) * (1 - smoothstep(1.0, 1.9, X)) * (d[:, 2] < -0.05)
+    return np.stack([d[:, 0] * 0.06 * k, (0.0030 * X ** 2 - 0.0034 * np.sin(np.pi * np.clip(X, 0, 1)) + 0.0006) * k - 0.0006 * upper, np.zeros(len(v))], 1)
+
+
 class Face:
     """臉：一塊一塊的網格，每一塊帶著四種表情的位移。parts 照畫的順序，透明的（眼珠、睫毛、眉毛）在後面"""
 
@@ -180,6 +197,7 @@ class Face:
     def add(self, material, k, pal, uv, line=0.0, blend=False):
         m = vrm().mesh(material, k)
         mix = lambda d: sum((m['morph'].get(n, 0) * a for n, a in d.items()), np.zeros_like(m['v']))
+        m['morph']['cat'] = cat_mouth(m)
         base = m['v'] + mix(self.rest)
         v = self.move(base)
         p = Part(v, m['t'], seam_normals(v, m['t'], m['v'], m['n']), pal).rigid(HEAD)
@@ -188,12 +206,16 @@ class Face:
         self.moves.append({k: self.move(base + mix(d)) - v for k, d in MOODS.items()})
         return p
 
-    def paint(self, skin_, blush, eye, lash, brow, cheeks=0.5):
-        """整張臉。eye：眼珠的五個顏色（亮、中、深、邊線、瞳孔）"""
+    def paint(self, skin_, blush, eye, lash, brow, cheeks=0.5, extra=None):
+        """整張臉。eye：眼珠的五個顏色（亮、中、深、邊線、瞳孔）　extra(貼圖, x, y)：另外畫在皮膚上的（OK 繃），x、y 是底模臉上的位置"""
         P, put = self.P, self.sheet.put
         face, white = P.color('face', *skin_, FACE2), P.color('white of eye', '#ffffff', '#ffffff', EYES)
         ball = P.color('iris', '#ffffff', '#ffffff', EYES)
-        a = put(face_skin(skin_[0], blush, cheeks), 448, 448)
+        pic = face_skin(skin_[0], blush, cheeks)
+        if extra:
+            at = baked(vrm().mesh('Face_00_SKIN', 0), pic.shape[1::-1])[0]
+            extra(pic, at[..., 0], at[..., 1] - vrm().head[1])
+        a = put(pic, 448, 448)
         f = self.add('Face_00_SKIN', 0, face, a)
         d = np.hypot(f.v0[:, 0] / 0.066, (f.v0[:, 1] - vrm().head[1] - 0.0524) / 0.066)
         f.line = np.where(d > 1, 0.5, 0.0)  # 五官附近不畫外框，不然眼眶、鼻子會有黑線
