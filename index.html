@@ -484,7 +484,7 @@ button { font: inherit; color: inherit; }
 <script src="records.js?v=1b61fa43"></script>
 <script src="online.js?v=bca01627"></script>
 <script src="cheer.js?v=5572e117"></script>
-<script src="view3d.js?v=caf93f5e"></script>
+<script src="view3d.js?v=f62233fb"></script>
 <script>
 (function () {
   'use strict';
@@ -1825,7 +1825,7 @@ button { font: inherit; color: inherit; }
   // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
   const V3 = window.R11View3D || null;
   // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
-  const MODELS = { base: '01fd6185', classic: 'ff4410e1', sakura: '44e65976', blaze: 'fdee34e2', neko: '79fd63a0', kage: 'b86ac435', shizuka: '90d1bfdc', kaze: '2a865701', nemu: 'c7255c72' };
+  const MODELS = { base: '01fd6185', classic: '1b7d13aa', sakura: '44e65976', blaze: 'fdee34e2', neko: '79fd63a0', kage: 'b86ac435', shizuka: '90d1bfdc', kaze: '2a865701', nemu: 'c7255c72' };
   const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
   try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
   const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度
@@ -1855,8 +1855,12 @@ button { font: inherit; color: inherit; }
       if (d3.view) { const c = $('gl').cloneNode(); $('gl').replaceWith(c); d3.view = null; } // 上一次的顯示環境壞了：換一張新的畫布
       try { d3.view = V3.create($('gl'), base, { drawFace: (x, k, st) => SK.drawFace(x, SK.byId[k] || PLAYER_FACE, st) }); } catch (e) { d3.view = null; }
       if (!d3.view) { fail3d('這個瀏覽器不支援 3D 畫面，先用原本的畫面。'); return; }
-      d3.view.add(pack); d3.skin = id; d3.bodies = new WeakMap(); d3.q = 0; d3.tries = 0; d3.slow = 0;
-      note3d(''); show3d(true);
+      const view = d3.view; d3.busy = true;
+      view.add(pack).then(() => { // 貼圖也要解開才開始畫
+        d3.busy = false; if (d3.view !== view) return;
+        d3.skin = id; d3.bodies = new WeakMap(); d3.q = 0; d3.tries = 0; d3.slow = 0;
+        note3d(''); if (d3.want) show3d(true);
+      }, () => { d3.busy = false; d3.view = null; if (d3.want) fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
     }, () => { d3.busy = false; if (d3.want) fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
   }
   function show3d(on) {
@@ -1900,7 +1904,7 @@ button { font: inherit; color: inherit; }
     const V = d3.view, K = playerPose(p, now);
     let B = d3.bodies.get(p);
     if (!B || B.id !== id) { B = { id, M: null, st: {}, chains: V.chains(id), tex: B ? B.tex : V.makeFace() }; d3.bodies.set(p, B); }
-    const r = V3.poseBones(V.rig, K, { look: [K.look.x, K.look.y, K.look.z], yaw: GAZE.yaw, tilt: GAZE.tilt, down: GAZE.down, hb: K.hb, hold: K.hold, eye: o.flat ? null : end && end.cam ? [end.cam.x, end.cam.y, end.cam.z] : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * GAZE.rate) }, B.M);
+    const r = V3.poseBones(V.rigOf(id), K, { look: [K.look.x, K.look.y, K.look.z], yaw: GAZE.yaw, tilt: GAZE.tilt, down: GAZE.down, hb: K.hb, hold: K.hold, eye: o.flat ? null : end && end.cam ? [end.cam.x, end.cam.y, end.cam.z] : [cam.x, cam.y, cam.z], st: B.st, k: 1 - Math.exp(-dt * GAZE.rate) }, B.M);
     B.M = r.M; o.face.look = r.look;
     if (K.cheer) { o.face.mood = K.cheer.mood; o.face.focus = false; o.face.blink = o.face.blink || K.cheer.shut; if (o.ghost) o.ghost *= 1 - K.cheer.w; } // 演出時不用看穿身體
     V3.stepChains(B.chains, B.M, dt, now, reduced);
@@ -1943,7 +1947,7 @@ button { font: inherit; color: inherit; }
     const id = skin3d();
     if (id === d3.skin || d3.next === id) return;
     d3.next = id;
-    loadModel(id).then((m) => { if (d3.view) d3.view.add(m); if (d3.next === id) { d3.skin = id; d3.next = ''; } }, () => { d3.next = ''; fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
+    loadModel(id).then((m) => (d3.view ? d3.view.add(m) : null)).then(() => { if (d3.next === id) { d3.skin = id; d3.next = ''; } }, () => { d3.next = ''; fail3d('3D 模型下載失敗，先用原本的畫面。連上網路後可以再打開。'); });
   }
   function opp3d(now, dt) {
     const r = game.robot, live = (game.phase === 'rally' || game.phase === 'serve') && game.hitter === 'p';

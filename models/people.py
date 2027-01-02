@@ -21,8 +21,8 @@ SHR = vec(SHX, 1.44, 0)
 ELR, HAR = SHR + ARM_DIR * 0.29, SHR + ARM_DIR * 0.56
 HC = vec(0, 1.695, -0.02)  # 頭的中心
 
-# 材質：0 布、1 皮膚、2 頭髮（有光澤帶）、3 亮面（鞋子、球拍、金屬）、4 不打光、5 臉（貼表情）、6 不畫
-CLOTH, SKIN, HAIR, SHINY, PLAIN, FACE, HIDDEN = range(7)
+# 材質：0 布、1 皮膚、2 頭髮（有光澤帶）、3 亮面（鞋子、球拍、金屬）、4 不打光、5 臉（貼表情）、6 不畫；新的人物（vroid.py）：7 臉、8 眼睛和睫毛
+CLOTH, SKIN, HAIR, SHINY, PLAIN, FACE, HIDDEN, FACE2, EYES = range(9)
 
 
 class Person:

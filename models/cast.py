@@ -1,5 +1,7 @@
 """每個造型的頭髮、衣服、配件。顏色和特徵照 skins.js 的立繪。"""
 from people import *
+from locks import *
+from outfit import *
 
 FAIR = ('#ffeae0', '#f2b7a4')
 TAN = ('#fbdcc6', '#dd9f80')
@@ -108,94 +110,70 @@ def player():
 PLAYER2 = {'main': ('#3fe0cb', '#189a90'), 'num1': ('#ffffff', '#ccd3e6', HIDDEN), 'num2': ('#ffffff', '#ccd3e6', CLOTH), 'sole': ('#3ee6cf', '#1a9c90'), 'hair': ('#4b5a86', '#2b3560'), 'back': ('#3a4872', '#232c52')}
 
 
-# ---------------- 1. 經典：薄荷綠長髮、星星髮夾、白色 polo 衫 ----------------
+def bob(H, deep):
+    """到肩膀的直髮：左邊分線、瀏海往右撥，耳朵前面各一撮長的，髮尾往外翹一點"""
+    # 裡面一層：脖子後面不會空空的
+    for az in (108, 144, 180, 216, 252):
+        H.lock([(az, 0.55, 0.003), (az, 1.1, 0.006), (az, 2.62, 0.006)], w=0.046, th=0.005, N=6, tip=6, pal=deep, pull=0.012, flick=0.012)
+    # 外面一層：從髮旋往下蓋到肩膀
+    for az, q, w, le in ((78, 2.58, 0.036, -0.9), (101, 2.70, 0.038, 0.8), (124, 2.60, 0.037, 0.9), (146, 2.74, 0.040, -0.7), (169, 2.64, 0.038, 0.8), (191, 2.76, 0.040, -0.8), (214, 2.62, 0.038, 0.7), (237, 2.73, 0.038, -0.9), (259, 2.62, 0.037, -0.8), (282, 2.58, 0.036, 0.9)):
+        a = 180 + (az - 180) * 0.55
+        H.lock([(a, 0.0, 0.012), (lerp(a, az, 0.75), 0.50, 0.019), (az, 1.05, 0.023), (az, 1.75, 0.020), (az + le * 3, q, 0.014)], w=w, th=0.008, N=13, root=0.4, fat=0.5, tip=3.6, lean=le, pull=0.011, flick=0.034)
+    # 夾在中間的細髮束：長短不一，輪廓才不會太整齊
+    for az, q, le in ((90, 2.48, 0.8), (113, 2.80, -0.8), (135, 2.52, 0.8), (157, 2.84, 0.7), (181, 2.52, -0.8), (203, 2.83, 0.8), (226, 2.50, -0.8), (248, 2.80, 0.8), (270, 2.48, -0.8)):
+        a = 180 + (az - 180) * 0.75
+        H.lock([(a, 0.55, 0.020), (az, 1.05, 0.027), (az, 1.75, 0.024), (az + le * 4, q, 0.016)], w=0.014, th=0.005, N=8, root=0.35, fat=0.55, tip=2.2, lean=le, pull=0.011, flick=0.038)
+    for e in (1, -1):  # 頭頂兩側補一片，從側面看分線才不會裂開
+        H.lock([(e * 20, 0.0, 0.013), (e * 68, 0.50, 0.0185), (e * 86, 1.05, 0.0215), (e * 90, 1.9, 0.019)], w=0.034, th=0.007, N=10, root=0.45, tip=3.4, pull=0.006)
+    # 分線兩邊往旁邊撥的頭髮，蓋住耳朵上面
+    for az0, az1, az2, q, w, le in ((-14, 48, 70, 2.05, 0.036, -0.5), (-34, -50, -70, 2.05, 0.037, 0.5)):
+        H.lock([(az0, 0.02, 0.014), (az1, 0.55, 0.020), (az2, 1.1, 0.022), (az2 + (6 if az2 > 0 else -6), q, 0.018)], w=w, th=0.008, N=11, root=0.45, tip=3.4, lean=le, pull=0.006)
+    # 耳朵前面各一撮長的
+    for e in (1, -1):
+        H.lock([(e * 40, 0.35, 0.017), (e * 59, 0.85, 0.021), (e * 64, 1.4, 0.017), (e * 60, 2.30, 0.012)], w=0.020, th=0.006, N=10, tip=3.0, lean=-e * 0.8, pull=0.010)
+    # 瀏海：從左邊的分線往右撥，一片壓一片
+    for a0, a1, a2, q, w, le, li in ((-34, -51, -61, 1.40, 0.022, -0.9, 0.017), (-30, -35, -46, 1.17, 0.026, -0.9, 0.020), (-27, -14, -14, 1.10, 0.029, 0.5, 0.018), (-25, 8, 15, 1.14, 0.031, 0.9, 0.020), (-23, 28, 40, 1.13, 0.029, 0.9, 0.018), (-20, 44, 58, 1.38, 0.023, 0.9, 0.020)):
+        H.lock([(a0, 0.03, 0.014), (lerp(a0, a1, 0.35), 0.30, 0.018), (a1, 0.68, li), (a2, q, 0.012)], w=w, th=0.007, N=12, root=0.3, fat=0.5, tip=2.9, lean=le, loose=False)
+    for a0, a1, a2, q, w, le in ((-26, 0, 3, 1.03, 0.011, 0.6), (-30, -20, -27, 1.05, 0.010, -0.6), (-23, 20, 29, 1.05, 0.010, 0.8)):
+        H.lock([(a0, 0.25, 0.014), (a1, 0.68, 0.024), (a2, q, 0.018)], w=w, th=0.005, N=8, root=0.5, fat=0.45, tip=1.8, lean=le, loose=False)
+    H.sway()
+
+
+# ---------------- 1. 經典：薄荷綠直髮、星星髮夾、白色 polo 衫 ----------------
+# 身體和臉用專業的底模（vroid.py），頭髮、衣服、鞋子照角色提示詞重新做
 def classic():
     P = Person('classic')
     P.boy = False
-    base_colors(P, FAIR, ('#ffffff', '#b9c3de'), ('#8fe0d2', '#45a698'))
-    white = P.color('white', '#f8faff', '#b7c2e0')
-    teal = P.color('teal', '#6fd2c2', '#3a9688')
-    navy = P.color('navy', '#4c5aa6', '#2b3364')
-    navy2 = P.color('navy2', '#323b78', '#222a56')
-    navy3 = P.color('navy3', '#20264e', '#171c3a')
-    hair = P.color('hair', '#a6e8da', '#62b8a9', HAIR)
-    back = P.color('back', '#74c4b5', '#418e81', HAIR)
+    stand, sheet = Stand(1.18), Sheet(1024)
+    skin = P.color('skin', *FAIR, SKIN)
+    white = P.color('white', '#fdfeff', '#bcc6e4')
+    navy, navy3 = P.color('navy', '#4c5aa6', '#2b3364'), P.color('navy3', '#3a4586', '#27305f')
+    sock, shoe = P.color('sock', '#ffffff', '#b9c3de'), P.color('shoe', '#8fe0d2', '#4fae9f')
+    sole, mint2 = P.color('sole', '#ffffff', '#b9c0d6'), P.color('mint2', '#5cc2b2', '#2f8a7e')
+    hair, deep = P.color('hair', '#b2f1e4', '#70c6b6', HAIR), P.color('deep', '#6fc4b4', '#478f83', HAIR)
     gold = P.color('gold', '#ffd45a', '#d6952a', SHINY)
 
-    s, _ = shirt(P, white, GIRL, sleeve=0.135, hem=0.965)
-    a, b = split(s, stripe_side(GIRL, 0, 0.030, 0.86, 1.27))
-    P.add(a.color(teal), b)
-    P.add(both(sleeve_ring(teal, 0.135, 0.0665, 0.016)))
-    P.add(collar(teal))
-    chest_text(P, 'R-11', b, -0.078, 1.315, 0.022, teal)
-    skirt(P, navy, navy2, navy3)
-    under_shorts(P, navy3)
+    P.face = Face(P, stand, sheet, 1.19, {'MTH_Fun': 0.45, 'BRW_Fun': 0.3}).paint(FAIR, '#ff9a8c', ('#ffdf8a', '#f2a03a', '#a8501c', '#4a2413', '#3a1a10'), '#3d2b35', '#4f9488', 0.26)
+    bare(P, stand, skin)
+    P.fist = hands(P, stand, skin)
+    P.rig = rig()
+    b = polo(P, stand, sheet, white, '#6fd2c2')
+    chest_text(P, 'R-11', b, -0.066, 1.300, 0.022, mint2)
+    pleated(P, sheet, navy, navy3)
+    inner_shorts(P, stand, navy3)
+    crew_socks(P, stand, sock)
+    court_shoes(P, shoe, sole, mint2)
 
-    H = Hair(P, hair, back, 3)
-    H.cap([(0, 32), (45, 26), (70, 6), (95, -8), (140, -30), (180, -38)])
-    # 後面的長髮：齊肩，髮尾往外翹
-    H.curtain(68, 292, -0.205, lift=0.014, th=0.013, flare=0.030, teeth=9, zig=0.010, cols=37)
-    for az in (92, 112, 133, 156, 180, 204, 227, 248, 268):
-        H.lock(az * 0.5 + 90, 80, az, -0.200 + 0.008 * math.sin(az), w=0.032, th=0.010, pal=back, lift=(0.012, 0.022, 0.024), flare=0.032, N=12, fat=0.6, root=0.35)
-    # 瀏海：大撮配小撮，長短不一，往左邊斜
-    for az0, az1, drop, w, bend, th in ((20, 2, -0.004, 0.030, 4, 0.0110), (2, -24, 0.006, 0.031, 2, 0.0115), (-20, -46, -0.010, 0.028, -2, 0.0105), (40, 27, 0.008, 0.026, 4, 0.0105),
-                                        (10, 14, 0.018, 0.015, 0, 0.0125), (-8, -11, 0.014, 0.014, 0, 0.0128), (-28, -34, 0.016, 0.015, 0, 0.0120), (56, 46, -0.012, 0.025, 3, 0.0100)):
-        H.lock(az0, 80, az1, drop, w=w, th=th, lift=(0.012, 0.022, 0.009), bend=bend, N=10, K=8, root=0.45, fat=0.5)
-    # 臉旁邊兩束長的
-    for e in (-1, 1):
-        H.lock(e * 58, 74, e * 66, -0.135, w=0.021, th=0.010, lift=(0.012, 0.018, 0.006), N=11, fat=0.5, K=8)
-        H.lock(e * 74, 74, e * 82, -0.175, w=0.022, th=0.010, lift=(0.012, 0.020, 0.012), flare=0.012, N=11, fat=0.5)
-    H.done()
-    pos = on_head(48, 34, 0.026)
-    P.add(place(slab(star_shape(0.021, 0.0095), 0.007, gold, 0.18), pos, unit(pos - HO)).rigid(HEAD))
+    H = Locks(P, stand, sheet, hair, deep, 3)
+    H.cap()
+    bob(H, deep)
+    P.hair_tris = H.done()
+    p, n = H.on(47, 0.66, 0.003)
+    star = place(slab(star_shape(0.022, 0.0098), 0.006, gold, 0.18), p, n).rigid(HEAD)
+    star.line = 0.25  # 外框線的粗細在畫面上是固定的，遠看時會把這麼小的星星蓋掉
+    P.add(star)
+    P.sheet = sheet
     return P
-
-
-
-def side_stripe(P, legs_fn, pal, dark, stripe, hem=0.735):
-    """短褲兩側的直條"""
-    s = legs_fn
-    k = P.parts.index(s)
-    a, b = split(s, lambda v, n: 0.020 - np.abs(v[:, 2] - 0.002) - 10 * np.maximum(0, 0.6 - np.abs(n[:, 0])))
-    P.parts[k:k + 1] = [q for q in (b, a.color(stripe) if a is not None else None) if q is not None]
-
-
-def sticker(P, outline, target, x, y, pal, lift=0.002, turn=0.0, step=0.018, back=False):
-    """平面圖案貼在胸前（x 往角色自己的右手邊）"""
-    f = flat(outline, pal)
-    if turn:
-        f.turn(rot((0, 0, 1), turn))
-    d = 1 if back else -1
-    P.add(stick(f, target, (x, y, 0), (d, 0, 0), (0, 1, 0), lift, step))
-
-
-def disc(rx, ry, n=16, cx=0.0, cy=0.0):
-    a = np.arange(n) / n * TAU
-    return np.stack([cx + np.cos(a) * rx, cy + np.sin(a) * ry], 1)
-
-
-def line_strip(P, pts, width, target, pal, lift=0.0025):
-    """貼在胸前的細線（畫線、帽繩、拉鍊）：pts 是角色正面看過去的座標（x 往角色的右手邊）"""
-    q = spline(np.column_stack([np.asarray(pts, float), np.zeros(len(pts))]), max(8, len(pts) * 5))[:, :2]
-    t = unit(np.gradient(q, axis=0))
-    n = np.stack([-t[:, 1], t[:, 0]], 1) * width / 2
-    o = np.concatenate([q + n, (q - n)[::-1]])
-    o = o * [-1, 1]  # 貼的時候右邊是 -x
-    area = 0.5 * np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1])
-    sticker(P, o if area > 0 else o[::-1], target, 0, 0, pal, lift, step=0.012)
-
-
-def ribbon_bow(P, pos, out, size, pal, knot, bone=HEAD, up=(0, 1, 0)):
-    """蝴蝶結：兩個環加一個結"""
-    parts = []
-    for e in (-1, 1):
-        path = np.array([[0, 0, 0], [e * 0.5, 0.18, 0.10], [e * 1.0, 0.30, 0.05], [e * 1.08, 0.0, 0.0], [e * 0.9, -0.24, 0.04], [e * 0.45, -0.12, 0.10], [0, 0, 0]]) * size
-        parts.append(tube(np.array([[e * 0.10, 0, 0], [e * 0.45, 0.05, 0.05], [e * 0.9, 0.06, 0.05], [e * 1.12, 0.02, 0.0]]) * size, np.array([0.16, 0.40, 0.52, 0.30]) * size, np.array([0.12, 0.17, 0.16, 0.05]) * size, ref=(0, 1, 0), K=8, pal=pal))
-        parts.append(tube(np.array([[e * 0.06, -0.05, 0.0], [e * 0.26, -0.55, 0.05], [e * 0.44, -1.05, 0.02]]) * size, np.array([0.05, 0.06, 0.035]) * size, np.array([0.12, 0.20, 0.24]) * size, ref=(0, 0, 1), K=6, pal=pal, cap1='flat'))
-        del path
-    parts.append(tube(np.array([[0, -0.2, 0.06], [0, 0, 0.10], [0, 0.2, 0.06]]) * size, np.array([0.13, 0.17, 0.13]) * size, K=8, pal=knot))
-    for p in parts:
-        P.add(place(p, pos, out, up).rigid(bone))
 
 
 # ---------------- 2. 櫻：粉紅雙馬尾、蝴蝶結、粉紅裙 ----------------

@@ -28,7 +28,7 @@
 | `index.html` | 畫面繪製、觸控／滑鼠／鍵盤操控、音效、選單、計分板、連線（PeerJS）、新版本提醒；CSS 和主程式都在這個檔案裡 |
 | `view3d.js` | 3D 畫面：用 WebGL2 把 `models/` 的模型畫出來（掛在 `window.R11View3D`）。前半（鏡頭、骨架、會飄的頭髮）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；後半的 `create()` 才用到畫布 |
 | `models/*.js` | 用 Blender 做好的模型，**自動產生、不要手改**。`base.js` 是球場、球桌、球拍、共用的身體和玩家；每個造型一個檔案，選到才下載 |
-| `models/*.py` | 做模型的程式（Blender 的 `bpy`）：`cast.py` 每個造型的頭髮和衣服、`people.py` 共用的身體和衣服頭髮的做法、`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js` |
+| `models/*.py` | 做模型的程式（Blender 的 `bpy`）：`cast.py` 每個造型的頭髮和衣服、`people.py` 共用的身體和衣服頭髮的做法、`arena.py` 球場、`shapes.py` 建模小工具、`build.py` 全部做好寫成 `.js`。新的人物另外四個：`vroid.py` 底模轉成遊戲的骨架、`drawn.py` 貼圖和臉、`locks.py` 頭髮、`outfit.py` 衣服和鞋子 |
 | `cheer.js` | 得分和失分的演出（掛在 `window.R11Cheer`）：每個造型和玩家的動作表 `SHOWS`、時間軸，還有推近、結束畫面、大字位置的計算。**不能碰 DOM**，`cheer.test.js` 會直接 `require` 它 |
 | `tools/motion.js` | 動作檢視（掛在 `window.R11Motion`）。前半（`create`、`rehearse`）是純計算、**不碰 DOM**，`view3d.test.js` 會直接 `require` 它；只有網址有 `?motion` 才下載 |
 | `tools/filmstrip.py` | 用 Playwright 凍結時間、一格一格拍動作檢視或觀戰模式，拼成連續動作圖 |
@@ -80,7 +80,7 @@
 
 - 選單的「3D 畫面」（`localStorage` 的 `r11-3d`，預設開）只換「怎麼畫」：物理、操控、鏡頭（`proj`）、姿勢（`playerPose`）都跟 2D 共用，兩邊會一起變。3D 畫在下面的 `#gl`，準星、落點圈、火花、表情效果照樣畫在上面的 `#cv`，所以 3D 的鏡頭要跟 `proj()` 一模一樣（`view3d.test.js` 會檢查）。
 - **原本的 2D 畫面要留著**：模型下載好之前、瀏覽器不支援 WebGL2、下載失敗、顯示環境一直中斷（`lost3d`，手機切到別的 App 再回來很常見，前三次會自己重開）、這台裝置太慢（`watch3d` 先降解析度，還是不到 24 格就換回 2D 並記住）都會用到，使用者也可以自己關。新功能兩種畫面都要做、都要看過。
-- 改 `drawOpponent`、`drawPlayer` 或 `skins.js` 的頭髮衣服只影響 2D（和選單的小圖），3D 的在 `models/cast.py`。臉是共用的：`skins.js` 的 `drawFace` 畫在貼圖上再貼到模型，貼圖只裝得下 x ±13.5、y -84～-48；閃光、冒汗、「z」用 `drawMood` 畫在旁邊。
+- 改 `drawOpponent`、`drawPlayer` 或 `skins.js` 的頭髮衣服只影響 2D（和選單的小圖），3D 的在 `models/cast.py`。臉是共用的（「經典」除外，見下面「新的人物」）：`skins.js` 的 `drawFace` 畫在貼圖上再貼到模型，貼圖只裝得下 x ±13.5、y -84～-48；閃光、冒汗、「z」用 `drawMood` 畫在旁邊。
 - 每個造型都要有 3D 模型（`cache.test.js` 會檢查）。三角形數量和檔案大小的上限在 `view3d.test.js` 的 `LIMIT`，手機才跑得動。
 - 骨頭的順序在 `models/people.py` 和 `view3d.js` 的 `BONES` 各寫一份，要一樣。馬尾、辮子、圍巾、尾巴用 `chain()` 另外加：`bend` 是最多甩幾度（太大會繞到脖子前面），「減少動態效果」時不晃。左手有張開的和握拳的兩隻（`FISTL`），照姿勢只顯示一隻。
 - 看得到球最重要：玩家擋住球桌的部分會變透明（`view3d.js` 的 `GHOST`、`render3d` 的 `ghost`），球過網後一定蓋在玩家上面（`ball.over`）。
@@ -92,7 +92,14 @@
 - 畫面上的球拍不會沉進球桌（`playerPose` 裡 `T.y` 的下限，2D 也一樣），引擎裡球拍的高度不影響擊球判定。`view3d.test.js` 會真的打幾局，每一格檢查 `playerPose`。
 - 舉手時袖子要整個跟著手臂：衣服上的點比較靠近袖子還是身體，由 `models/people.py` 的 `near` 決定，不然袖口會被撕開（`view3d.test.js` 會檢查）。改衣服要看舉手的動作（`?motion=great`）。
 - 玩家都是從背後看的，低頭時頭髮跟著頭翻起來：後腦到脖子也要有頭髮（`models/people.py` 的 `Hair.nape()`，`view3d.test.js` 會檢查），不然看起來像一張沒有五官的臉。
-- 角色像高中生，衣服維持一般運動服：裙子裡面一定要有短褲（`under_shorts`）。
+- 角色像高中生，衣服維持一般運動服：裙子裡面一定要有短褲（`under_shorts`，新的人物是 `inner_shorts`）。
+- **新的人物（試做，目前只有「經典」）**：臉、手、腿用 VRoid 的 CC0 底模（`models/vroid.py`），頭髮、衣服、鞋子自己做。其他七個造型和玩家照舊，兩種模型共用 `view3d.js`，改的時候兩種都要看。
+  - 底模的檔案不放進 repo。衣服底下的身體一律不輸出，也不要拍沒穿衣服的圖。
+  - 人物有自己的骨架（`ownRig`、`rigOf(id)`），但肩膀、手肘、球拍的位置跟其他造型一樣，所以動作、`cheer.js` 都不用改。前臂分成兩段轉、手腕只彎不扭；裙子一圈 12 根骨頭，`skirt()` 先照大腿的角度掀起，還會碰到大腿就整片往外墊（`DRAPE`、`thick`）。
+  - 臉是網格變形（`mood()` 算比例、`shapeFace()` 搬頂點），不是 `drawFace`。表情有變才重算，`reduced` 時直接換、不漸變。
+  - 檔案用比較小的格式：`models/build.py` 的 `squeeze()` 寫、`view3d.js` 的 `unpack()` 讀，兩邊要一起改。貼圖寫在同一個檔案裡，`view.add()` 要等貼圖解開，所以是 Promise。
+  - 外框線的粗細在畫面上固定，不會跟著遠近變細。細小、摺疊、藏在裡面的東西線要細（`.line` 0.25～0.5）或不畫（0），不然遠看是一塊黑；同一塊網格不能有的頂點是 0、有的不是（臉例外）。
+  - `view3d.test.js` 第 8 段檢查這些（手腕、前臂、袖子、上衣多鼓、大腿有沒有穿出裙子、裙子的形狀、眼睛往哪看）。
 - `index.html` 裡 `sp`、`cp`、`f`、`cx0`、`cy0` 是鏡頭的變數，畫面的程式不要用同名的區域變數蓋掉。
 
 ## 看動作的工具

@@ -74,11 +74,13 @@ class Part:
         self.bone = np.zeros((len(self.v), 4), dtype=int)
         self.wt = np.zeros((len(self.v), 4))
         self.wt[:, 0] = 1
-        self.line = 1.0  # 外框線的粗細（0 = 不畫外框）
+        self.line = 1.0  # 外框線的粗細（0 = 不畫外框），也可以每個頂點不一樣
+        self.uv = None   # 貼圖座標（0～1，左上角是 0），沒有貼圖的不用
 
     def copy(self):
         p = Part(self.v.copy(), self.t.copy(), self.n.copy(), self.pal, self.u.copy())
-        p.ao, p.bone, p.wt, p.line = self.ao.copy(), self.bone.copy(), self.wt.copy(), self.line
+        p.ao, p.bone, p.wt, p.line = self.ao.copy(), self.bone.copy(), self.wt.copy(), np.copy(self.line) if np.ndim(self.line) else self.line
+        p.uv = None if self.uv is None else self.uv.copy()
         return p
 
     def move(self, x, y=None, z=None):
@@ -150,6 +152,8 @@ def join(parts, pal=None):
         off += len(p.v)
     q = Part(np.concatenate(vs), np.concatenate(ts), np.concatenate(ns), parts[0].pal if pal is None else pal, np.concatenate(us))
     q.ao, q.bone, q.wt, q.line = np.concatenate(aos), np.concatenate(bs), np.concatenate(ws), parts[0].line
+    if any(p.uv is not None for p in parts):
+        q.uv = np.concatenate([np.zeros((len(p.v), 2)) if p.uv is None else p.uv for p in parts])
     return q
 
 
