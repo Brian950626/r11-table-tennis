@@ -1,6 +1,6 @@
 ---
 name: new-skin
-description: 新增一個 R-11 對手造型（動漫風原創角色）：在 skins.js 畫 2D 的樣子和所有表情、在 models/cast.py 做 3D 模型、指定打法並跑測試。使用者想要新造型、新角色外觀或新皮膚時使用。
+description: 新增一個 R-11 對手造型（動漫風原創角色）：在 skins.js 畫 2D 的樣子和所有表情、在 models/cast.py 做 3D 模型、在 cheer.js 寫得分和失分的動作、指定打法並跑測試。使用者想要新造型、新角色外觀或新皮膚時使用。
 argument-hint: [造型的主題或描述]
 ---
 
@@ -26,5 +26,10 @@ argument-hint: [造型的主題或描述]
    - 衣服維持一般運動服，裙子裡面一定要有短褲（`under_shorts`）。
    - 照 `models/build.py` 最上面的說明裝 Blender 的 Python 套件和字型，跑 `python models/build.py <id>`，再跑 `node cache.test.js --fix`。
    - 用瀏覽器實際看：平常、開心、難過、蹲低、正反手擊球，頭髮有沒有穿過臉、腿有沒有從衣服裡穿出來。
-8. 跑 `npm test`：`skins.test.js` 檢查高度、說明和臉的範圍，`view3d.test.js` 檢查模型的大小和三角形數量，`selfplay.test.js` 檢查這個打法也是「難度越高 R-11 得分越多」，全部通過才算完成。超出高度限制時，把頭頂的東西往下移或縮小。
-9. 告訴使用者怎麼預覽：用瀏覽器打開 `index.html`，在「對手造型」選新造型；比賽中按暫停也能切換，「3D 畫面」可以開關，兩種都看一下。
+8. 在 `cheer.js` 的 `SHOWS` 加上得分和失分的動作，鍵是造型的 `id`：
+   - `win` 得分、`great` 精彩得分、`pity` 可惜的失分、`game` 拿下整局一定要寫；`lose` 普通失分是比 `pity` 小一點的版本；`lost` 輸掉整局不寫就用 `pity`。欄位的說明在「動作表」上面，複製一個最像的造型來改最快。
+   - 動作要符合個性，而且跟其他造型都不一樣，遮住名字也分得出是誰。失分是懊惱或不服氣，不能嘲諷對手。姿勢要原創，不用現有動漫角色的招牌姿勢。
+   - 手舉得比頭高、或往旁邊張很開的 `game` 要寫 `room`（離桌面多高、往旁邊多寬，公尺），結束畫面才放得下。
+   - 用 `index.html?motion=win&who=r&skin=<id>` 一種一種看，或用 `python tools/filmstrip.py win --who r --skin <id> --view side,front` 拍成圖：手有沒有穿過身體或頭、袖子有沒有跟著手臂、中間會不會跳。
+9. 跑 `npm test`：`skins.test.js` 檢查高度、說明和臉的範圍，`view3d.test.js` 檢查模型的大小和三角形數量，`cheer.test.js` 檢查得分和失分的動作，`selfplay.test.js` 檢查這個打法也是「難度越高 R-11 得分越多」，全部通過才算完成。超出高度限制時，把頭頂的東西往下移或縮小。
+10. 告訴使用者怎麼預覽：用瀏覽器打開 `index.html`，在「對手造型」選新造型；比賽中按暫停也能切換，「3D 畫面」可以開關，兩種都看一下。

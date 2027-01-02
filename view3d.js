@@ -104,7 +104,7 @@
   // poseBones 把 index.html 的 playerPose() 算出來的關節位置換成每根骨頭的 3×4 矩陣（一根 12 個數字，一列一列排）
   const BONES = ['pelvis', 'chest', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
   const ID = {}; BONES.forEach((n, i) => { ID[n] = i; });
-  const CHAIN0 = BONES.length, MAX_BONES = 32;
+  const CHAIN0 = BONES.length, MAX_BONES = 32, FISTL = 31; // FISTL：左手握拳（models/people.py 的 hand_fist），跟張開的左手只顯示一個
   function makeRig(r) {
     const m = (v) => [-v[0], v[1], v[2]], fwd = [0, 0, -1], up = [0, 1, 0], right = [1, 0, 0], down = [0, -1, 0];
     const arm = unit(sub(r.hand, r.shoulder)), hipR = [r.hipX, r.hip[1], 0], kneeR = [r.hipX, r.knee, 0], ankR = [r.hipX, r.ankle, 0];
@@ -136,11 +136,12 @@
   //   拍面繞著拍柄轉，至少看得到 SEE 的寬度（1 = 正對著眼睛）
   // 拍面中心不動（擊球的位置不變），手腕和手肘跟著移。都是慢慢追上去，才不會抖、紅黑面也不會閃來閃去
   const SEE = 0.6;
-  function showPaddle(rig, K, eye, st, k) {
-    const bl = arr(K.blade), old = sub(bl, arr(K.handR)), arm = sub(bl, arr(K.shR)), v = unit(sub(bl, eye));
+  // bl 拍面中心、old 從手腕到拍面中心、f 拍面本來的方向、sh 肩膀、el 手肘
+  function showPaddle(rig, bl, old, f, sh, el, eye, st, k) {
+    const arm = sub(bl, sh), v = unit(sub(bl, eye));
     const L = len(old), D = len(arm), R = rig.upper + rig.fore, far = smooth((D * D + L * L - R * R) / (2 * D * L) / 0.8); // 手搆不搆得到
     const lag = (w) => 1 - Math.pow(1 - k, 3 * w), max = Math.sqrt(1 - SEE * SEE);
-    const grip = unit(add(add(unit(sub(bl, arr(K.elR))), unit(old), 0.5), [0, 1, 0], 0.4)), want = unit(mix(grip, unit(arm), far));
+    const grip = unit(add(add(unit(sub(bl, el)), unit(old), 0.5), [0, 1, 0], 0.4)), want = unit(mix(grip, unit(arm), far));
     // 拍柄拆成「往眼睛的方向多少」c 和「往旁邊的哪個方向」dir；越正對著眼睛，dir 轉得越慢，才不會一下子翻到另一邊
     let c = dot(want, v); const flat = add(want, v, -c), l = len(flat);
     let dir = l > 1e-4 ? unit(flat) : frame(v, [0, 1, 0])[1]; c = clamp(c, -max, max);
@@ -148,7 +149,7 @@
     st.dir = dir; st.c = c;
     const y = add(dir.map((x) => x * Math.sqrt(1 - c * c)), v, c);
     // 拍面：看到哪一面（face），要明顯轉過去才換。m 是繞著拍柄轉到最正對眼睛的方向，th 是離它多遠
-    const f = arr(K.dirs.face), fv = dot(f, v), face = !st.face || fv * st.face < -SEE ? (fv < 0 ? -1 : 1) : st.face;
+    const fv = dot(f, v), face = !st.face || fv * st.face < -SEE ? (fv < 0 ? -1 : 1) : st.face;
     const m = unit(add(v, y, -c)).map((x) => x * face), most = Math.acos(clamp(SEE / Math.sqrt(1 - c * c), 0, 1)), fp = add(f, y, -dot(f, y));
     let th = clamp(angle(m, fp, y), -most, most);
     if (st.face) { if (st.face !== face) st.th += st.th > 0 ? -Math.PI : Math.PI; th = st.th + (th - st.th) * lag(smooth(len(fp) / 0.5)); }
@@ -162,7 +163,7 @@
     return add(add(a, u, q), unit(add(pole, u, -dot(pole, u))), h);
   }
 
-  // K：playerPose() 的結果。o：{ look 眼睛看的地方, yaw 頭最多轉幾度, tilt 頭最多抬幾度, down 頭最多低幾度, neck 脖子跟胸口最多差幾度, hb 正手 0～反手 1, hold 拿著球 0～1, eye 鏡頭的位置（給了才會把球拍轉過來）, st 每個人自己的狀態, k 平滑的速度 0～1 }
+  // K：playerPose() 的結果；K.cheer 是得分、失分的演出（cheer.js）要頭和兩隻手朝哪裡，照 w（持拍手是 wr）混進來。o：{ look 眼睛看的地方, yaw 頭最多轉幾度, tilt 頭最多抬幾度, down 頭最多低幾度, neck 脖子跟胸口最多差幾度, hb 正手 0～反手 1, hold 拿著球 0～1, eye 鏡頭的位置（給了才會把球拍轉過來）, st 每個人自己的狀態, k 平滑的速度 0～1 }
   function poseBones(rig, K, o, out) {
     const M = out || new Float32Array(MAX_BONES * 12), s = K.s, st = o.st || {}, k = o.k === undefined ? 1 : o.k;
     const hip = arr(K.hip), hL = arr(K.hipL), hR = arr(K.hipR), sL = arr(K.shL), sR = arr(K.shR), up = [0, 1, 0];
@@ -181,7 +182,8 @@
     const nk = (o.neck || 65) * D, yw = clamp(st.yw - at, -nk, nk) + at, pt = st.pt;
     const flat = add(fwd.map((v) => v * Math.cos(yw)), rt, Math.sin(yw)), face = add(flat.map((v) => v * Math.cos(pt)), up, Math.sin(pt));
     const crown = unit(add(add(up, face, -dot(up, face)), F[1], 0.35)); // 頭跟著上身斜一點點
-    setBone(M, rig, ID.head, neck, (() => { const x = unit(face), u = unit(add(crown, x, -dot(crown, x))); return [u, x, cross(u, x)]; })());
+    const headAt = (c, f) => { const x = unit(f), u = unit(add(c, x, -dot(c, x))); return [u, x, cross(u, x)]; }, Q = K.cheer, mem = st.mem = Q ? st.mem || { h: {}, l: {}, r: {}, o: {} } : null; // mem：往哪一邊轉，中途不會換邊
+    setBone(M, rig, ID.head, neck, Q ? Q.mix(headAt(crown, face), headAt(arr(Q.crown), arr(Q.face)), Q.w, mem.h) : headAt(crown, face));
     // 手臂：手肘往外凸的反方向就是前臂彎過去的方向
     const limb = (names, a, j, e, pole, l1, l2) => {
       const d1 = sub(j, a), d2 = sub(e, j), b = pole.map((v) => -v);
@@ -189,21 +191,32 @@
       setBone(M, rig, ID[names[1]], j, frame(d2, b), len(d2) / l2);
     };
     const bl = arr(K.blade), eL = arr(K.elL), hold = o.hold || 0;
-    let eR = arr(K.elR), wR = arr(K.handR), y = unit(sub(bl, wR)), n = frame(y, arr(K.dirs.face))[1];
+    let eR = arr(K.elR), wR = arr(K.handR), old = sub(bl, wR), f = arr(K.dirs.face);
     const wL = add(arr(K.handL), up, -0.034 * hold); // 球放在手掌上面，手要低一點
     const pole = (p, a, j, e) => (p ? arr(p) : (() => { const m = mix(a, e, 0.5), q = sub(j, m), ax = unit(sub(e, a)); const r = add(q, ax, -dot(q, ax)); return len(r) > 1e-3 ? unit(r) : [0, -1, 0]; })());
     const pR = pole(K.poleR, sR, eR, wR);
-    if (o.eye) { const p = showPaddle(rig, K, o.eye, st, k); y = p.y; n = p.n; wR = p.wrist; eR = elbow(sR, wR, rig.upper, rig.fore, pR); }
-    limb(['armR', 'foreR'], sR, eR, wR, pR, rig.upper, rig.fore);
-    limb(['armL', 'foreL'], sL, eL, wL, pole(K.poleL, sL, eL, wL), rig.upper, rig.fore);
+    if (Q && Q.wr) { old = add([0, 0, 0], arr(Q.pad), len(old)); f = arr(Q.side); } // 沒有演出時球拍該朝哪裡：下面再跟演出的方向混在一起
+    let y = unit(old), n = frame(y, f)[1];
+    if (o.eye) { const p = showPaddle(rig, bl, old, f, sR, eR, o.eye, st, k); y = p.y; n = p.n; }
     // 持拍手：拍子的方向和拍面。紅面朝正手那邊，換反手時整隻手翻過去
     const q = cross(y, n), a = smooth(((o.hb === undefined ? (K.fh ? 0 : 1) : o.hb) - 0.5) * 1.6 + 0.5) * Math.PI; // 中間側著的那一下轉快一點
     const red = add(n.map((v) => v * Math.cos(a)), q, -Math.sin(a)); // 手心翻成手背：從拍頭看過去轉半圈
-    const H = [y, red, cross(y, red)];
+    let H = [y, red, cross(y, red)];
+    if (Q && Q.wr) H = Q.mix(H, Q.R, Q.wr, mem.r);
+    if (o.eye || Q && Q.wr) { wR = add(bl, H[0], -len(sub(bl, wR))); eR = elbow(sR, wR, rig.upper, rig.fore, pR); } // 拍面中心不動，手腕和手肘跟著拍子轉
+    limb(['armR', 'foreR'], sR, eR, wR, pR, rig.upper, rig.fore);
+    limb(['armL', 'foreL'], sL, eL, wL, pole(K.poleL, sL, eL, wL), rig.upper, rig.fore);
     setBone(M, rig, ID.handR, wR, H);
     // 另一隻手：平常手心朝內，拿球時手心朝上
     const palm = mix(unit(add(right, body, 0.6)), up, hold);
-    setBone(M, rig, ID.handL, wL, frame(mix(sub(wL, eL), add(body, right, 0.4), hold * 0.7), palm));
+    let open = frame(mix(sub(wL, eL), add(body, right, 0.4), hold * 0.7), palm);
+    if (Q) { // 演出時前臂會朝向各個方向，剛好對著手心時上面的算法會翻面：改成從「往前伸、手心朝內」照前臂最短的弧轉過去
+      const f = unit(sub(wL, eL)), ax = cross(body, f), l = len(ax), n = l < 1e-4 ? right : spin(right, unit(ax), Math.atan2(l, dot(body, f)));
+      open = Q.mix(open, frame(f, n), Math.max(smooth(Q.w / 0.4), smooth((Math.abs(dot(f, unit(palm))) - 0.55) / 0.3) * smooth(Q.w / 0.12)), mem.o);
+    }
+    setBone(M, rig, ID.handL, wL, Q ? Q.mix(open, Q.L, Q.w, mem.l) : open);
+    M.copyWithin(FISTL * 12, ID.handL * 12, ID.handL * 12 + 12);
+    for (let i = 0, h = (Q && Q.fist ? ID.handL : FISTL) * 12; i < 12; i++) M[h + i] = i % 4 === 3 ? wL[i >> 2] : 0; // 不用的那隻手縮成一點
     // 腿：膝蓋往前凸
     const leg = (names, a, j, e, toe) => {
       const m = mix(a, e, 0.5), ax = unit(sub(e, a)); let p = sub(j, m); p = add(p, ax, -dot(p, ax)); if (len(p) < 0.01) p = toe;
@@ -214,7 +227,7 @@
     };
     leg(['thighR', 'shinR', 'footR'], hR, arr(K.kneeR), arr(K.ankR), arr(K.dirs.toeR));
     leg(['thighL', 'shinL', 'footL'], hL, arr(K.kneeL), arr(K.ankL), arr(K.dirs.toeL));
-    return { M, hand: { o: wR, f: H }, s, look: clamp((yw - want) / D / 8, -3.5, 3.5) }; // look：頭沒轉到的角度由眼睛補，在臉的圖上要偏幾公分（圖是從正面看的，右邊是自己的左手邊）
+    return { M, hand: { o: wR, f: H }, s, look: clamp((yw - want) / D / 8, -3.5, 3.5) * (Q ? 1 - Q.w : 1) - (Q ? Q.ey * Q.w : 0) }; // look：頭沒轉到的角度由眼睛補，在臉的圖上要偏幾公分（圖是從正面看的，右邊是自己的左手邊）
   }
 
   // ---------------- 會飄的東西：馬尾、圍巾、尾巴 ----------------
@@ -315,7 +328,7 @@ float hole(vec3 P, vec3 E) {
   float d = dot(uPad.xyz - E, uFwd), k = dot(P - E, uFwd);
   vec3 q = E + (P - E) * d / k - uPad.xyz, g = uGrip - uPad.xyz; // 從眼睛經過這一點，看到球拍那麼遠時離拍面中心多遠
   float r = length(q - g * clamp(dot(q, g) / max(dot(g, g), 1e-5), 0., 1.));
-  return 1. - .84 * (1. - smoothstep(uPad.w, uPad.w * 1.5, r)) * smoothstep(0., .07, d - k);
+  return 1. - 1.2 * uGhost * (1. - smoothstep(uPad.w, uPad.w * 1.5, r)) * smoothstep(0., .07, d - k);
 }
 `;
   const FS_TOON = HEAD + SHADOW + GHOST + `in vec3 vP; in vec3 vN; in vec3 vQ; in vec3 vBase; in vec3 vShade; in vec3 vA; out vec4 o;
@@ -692,7 +705,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     };
   }
 
-  const API = { cameraMatrix, lightMatrix, decode, interleave, armLast, makeRig, poseBones, makeChains, stepChains, mulPoint, frame, create, BONES, ID, CHAIN0, MAX_BONES };
+  const API = { cameraMatrix, lightMatrix, decode, interleave, armLast, makeRig, poseBones, makeChains, stepChains, mulPoint, mulDir, frame, create, BONES, ID, CHAIN0, MAX_BONES, FISTL };
   if (typeof module !== 'undefined' && module.exports) { module.exports = API; return; }
   root.R11View3D = API;
 })(typeof window !== 'undefined' ? window : this);
