@@ -4,9 +4,10 @@
 //   3. 骨頭跟著姿勢走：關節對得準、手腳不會被拉長或壓扁、球拍的紅面朝對的方向、拍面不會側成一條線
 //      真的打幾局檢查 index.html 的 playerPose()（2D 和 3D 共用）：揮拍順、球拍不會沉進球桌、手機直拿、兩人共用一台時球拍不會跑出畫面（followCamera），2D 的球拍有一圈看得清楚的邊
 //   4. 會飄的頭髮、圍巾、尾巴：長度不變、不會甩過頭、「減少動態效果」時不晃
-//   5. 骨頭的順序跟做模型的程式（models/people.py）一樣；不支援 WebGL2 時 create() 回傳 null
+//   5. 骨頭的順序跟做模型的程式（models/people.py、models/vroid.py）一樣；不支援 WebGL2 時 create() 回傳 null
 //   6. 動作檢視（tools/motion.js）：每個動作真的用引擎打出那一種球、每一輪都一樣；還沒有動作的才標「尚未製作」
 //   7. 活人的樣子：站著等時會動但不發抖、對方擊球時墊步、踩著的腳不會滑、收拍後多過頭一點再穩住、重心在腳上、頭和眼睛跟著球；「減少動態效果」時待機和墊步停掉
+//   8. 每個人自己的身體（models/vroid.py）：手腕、前臂、袖子和身體的接縫、上衣、裙子，會動的臉
 // 執行：node view3d.test.js
 const fs = require('fs');
 const path = require('path');
@@ -19,75 +20,82 @@ const ok = (cond, msg) => { console.log((cond ? '  通過  ' : '  失敗  ') + m
 const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const rand = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; // 固定的亂數，每次跑都一樣
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const LIMIT = { person: 22000, base: 420, skin: 175 }; // 一個人幾個三角形（每格要畫三、四遍）、共用檔和每個造型壓縮後幾 KB：手機才跑得動、下載不會太久
+const LIMIT = { person: 22000, base: 200, skin: 175 }; // 一個人幾個三角形（每格要畫三、四遍）、共用檔和每個造型壓縮後幾 KB：手機才跑得動、下載不會太久
 
 // ---------------- 1. 模型 ----------------
 console.log('模型');
 const packs = {};
-for (const id of ['base', ...SK.list.map((s) => s.id)]) {
+for (const id of ['base', 'player', ...SK.list.map((s) => s.id)]) {
   try { packs[id] = V.decode(require(`./models/${id}.js`)); } catch (e) { ok(false, `models/${id}.js 讀不出來：${e.message}`); }
 }
 const base = packs.base || {}, rig = V.makeRig(base.rig);
-for (const id of ['girl', 'boy', 'player', 'table', 'arena', 'paddle']) ok(base[id] && base[id].n > 0, `共用的模型有 ${id}`);
+for (const id of ['table', 'arena', 'paddle']) ok(base[id] && base[id].n > 0, `共用的模型有 ${id}`);
+ok(!Object.keys(base).some((k) => base[k].bone && !['table', 'arena', 'paddle'].includes(k)), '共用檔裡只有球場、球桌、球拍，人物都在自己的檔案');
 ok(['back', 'floor'].every((k) => /^data:image\/webp;base64,/.test((base[k] || {}).src || '')), '遠景和地板的光都有圖片');
-ok(base.player2 && base.player2.colors.length === base.player.colors.length, '玩家 2 是同一個模型換顏色，顏色的數量一樣');
+const me = packs.player || {};
+ok(me.player && me.player2 && me.player2.colors.length === me.player.colors.length && !me.player2.pos, '玩家 2 是同一個模型換顏色，顏色的數量一樣');
+if (me.player && me.player2) {
+  const diff = me.player.colors.map((c, i) => c.join() !== me.player2.colors[i].join()), mat = (k) => me[k].colors.filter((c) => c[2] === 6).length, seen = new Set([...me.player.pal].map((c) => c & 31));
+  ok(diff.filter((d, i) => d && seen.has(i)).length >= 5 && mat('player') === 1 && mat('player2') === 1, `玩家 2 的球衣、鞋底、頭髮換成別的顏色，背號只看得到一個（不同的顏色 ${diff.filter(Boolean).length} 種）`);
+}
 
-function check(name, m, colors, chains) {
-  const segs = (chains || []).reduce((s, c) => s + c.joints.length - 1, 0), bones = V.CHAIN0 + segs, bad = [];
+// own：人物自己的骨架，有的話才可以用手腕、袖子、裙子那些骨頭
+function check(name, m, colors, chains, own) {
+  const segs = (chains || []).reduce((s, c) => s + c.joints.length - 1, 0), bones = V.CHAIN0 + segs, bad = [], there = (b) => b < bones || b === V.FISTL || own && b > V.FISTL && b < (own.skirt ? V.MAX_BONES : V.OWN.SK0);
   if (m.n > 65535) bad.push('頂點太多');
   if (m.idx.some((i) => i >= m.n)) bad.push('三角形用到不存在的頂點');
   if (m.pal.some((c) => (c & 31) >= colors.length)) bad.push('用到沒有定義的顏色');
   if (colors.length > 32) bad.push('顏色超過 32 種');
   if (colors.some((c) => !/^#[0-9a-f]{3,6}$/i.test(c[0]) || !/^#[0-9a-f]{3,6}$/i.test(c[1]) || !Number.isInteger(c[2]))) bad.push('顏色寫錯');
-  if (bones > V.MAX_BONES) bad.push(`骨頭 ${bones} 根，超過 ${V.MAX_BONES}`);
+  if (bones > V.FISTL) bad.push(`骨頭 ${bones} 根，超過 ${V.FISTL}`); // 再下去是左手握拳的那一根
   for (let i = 0; i < m.n; i++) {
-    let w = 0; for (let k = 0; k < 4; k++) { w += m.wt[i * 4 + k]; if (m.wt[i * 4 + k] && m.bone[i * 4 + k] >= bones && m.bone[i * 4 + k] !== V.FISTL) { bad.push('跟著不存在的骨頭'); i = m.n; break; } }
+    let w = 0; for (let k = 0; k < 4; k++) { w += m.wt[i * 4 + k]; if (m.wt[i * 4 + k] && !there(m.bone[i * 4 + k])) { bad.push('跟著不存在的骨頭'); i = m.n; break; } }
     if (i < m.n && w !== 255) { bad.push('骨頭的權重加起來不是 1'); break; }
   }
   if (!m.min.concat(m.size).every(Number.isFinite)) bad.push('大小不是數字');
   ok(!bad.length, `${name}：${m.n} 個頂點、${m.t} 個三角形${bad.length ? '（' + bad.join('、') + '）' : ''}`);
 }
 for (const id of ['table', 'arena', 'paddle']) if (base[id]) check(id, base[id], base[id].colors);
-const people = [['player', '玩家', base.player]].concat(SK.list.filter((s) => packs[s.id]).map((s) => [s.id, s.title, packs[s.id][s.id]]));
+const people = [['player', '玩家', me.player]].concat(SK.list.filter((s) => packs[s.id]).map((s) => [s.id, s.title, packs[s.id][s.id]]));
 for (const [id, name, m] of people) {
   if (!m) { ok(false, `${name}：沒有模型`); continue; }
-  check(name, m, m.colors, m.chains);
-  const body = base[m.base];
-  ok(!!body, `${name}：用共用的身體 ${m.base}`);
-  if (!body) continue;
-  check(`${name}的身體`, body, m.colors);
+  check(name, m, m.colors, m.chains, m.rig);
+  const body = packs[id][id + '.face'], R = m.rig;
+  ok(body && R, `${name}：有自己的身體和骨架，臉另外一份`);
+  if (!body || !R) continue;
+  check(`${name}的臉`, body, m.colors);
   ok(m.t + body.t <= LIMIT.person, `${name}：全身 ${m.t + body.t} 個三角形（上限 ${LIMIT.person}）`);
   const top = m.min[1] + m.size[1], low = Math.min(m.min[1], body.min[1]);
   ok(top > 1.62 && top < 1.95 && low > -0.02 && low < 0.02, `${name}：站直時腳踩在地上、頭頂高 ${top.toFixed(2)} 公尺`);
-  // 上臂中段（離肩膀 11～15 公分）的袖子：有一部分跟著身體的話，舉手時袖口會扁掉、破掉。0.19、1.44 是肩膀，55 度是手臂往下的角度（models/people.py）
-  const c = Math.cos(55 * Math.PI / 180), d = -Math.sin(55 * Math.PI / 180); let n = 0, least = 1;
+  // 上臂中段（離肩膀 11～15 公分）的袖子：有一部分跟著身體的話，舉手時袖口會扁掉、破掉
+  const [c, d] = [0, 1].map((k) => (R.elbow[k] - R.shoulder[k]) / Math.hypot(R.elbow[0] - R.shoulder[0], R.elbow[1] - R.shoulder[1])); let n = 0, least = 1;
   for (let i = 0; i < m.n; i++) {
-    const [x, y, z] = [0, 1, 2].map((j) => m.min[j] + m.pos[i * 3 + j] / 65535 * m.size[j] - [0.19, 1.44, 0][j]), t = x * c + y * d, w = { arm: 0, hair: 0 };
+    const [x, y, z] = [0, 1, 2].map((j) => m.min[j] + m.pos[i * 3 + j] / 65535 * m.size[j] - R.shoulder[j]), t = x * c + y * d, w = { arm: 0, hair: 0 };
     if (t < 0.11 || t > 0.15 || Math.hypot(x - t * c, y - t * d, z) > 0.074) continue;
-    for (let k = 0; k < 4; k++) { const b = m.bone[i * 4 + k]; if (b === V.ID.armR) w.arm += m.wt[i * 4 + k] / 255; else if (m.wt[i * 4 + k] && (b === V.ID.head || b >= V.CHAIN0)) w.hair = 1; }
+    for (let k = 0; k < 4; k++) { const b = m.bone[i * 4 + k]; if (b === V.ID.armR || b === V.ID.foreR || b === V.OWN.SWR) w.arm += m.wt[i * 4 + k] / 255; else if (m.wt[i * 4 + k] && (b === V.ID.head || b >= V.CHAIN0 && b < V.FISTL)) w.hair = 1; }
     if (!w.hair) { n++; least = Math.min(least, w.arm); }
   }
   ok(n >= 8 && least > 0.95, `${name}：袖子整圈跟著手臂，舉手時不會破掉（最少 ${(least * 100).toFixed(0)}%）`);
 }
 {
-  // 玩家都是從背後看的。失分低頭時頭髮跟著頭翻起來，後腦到脖子沒有頭髮的話，看起來會像一張沒有五官的臉。
-  // 從頭的正後方、比頭低 e 度的地方看過去，一格 3 公釐，最靠近鏡頭的是什麼：1 頭髮和頭帶、2 皮膚（頭的顏色，第 1 色）、3 脖子和耳朵
-  const m = base.player, body = base[m.base], bare = (e) => {
+  // 玩家都是從背後看的。失分低頭時頭髮跟著頭翻起來，後腦沒有頭髮的話，看起來會像一張沒有五官的臉。
+  // 從頭的正後方、比頭低 e 度的地方看過去，一格 3 公釐，最靠近鏡頭的是什麼：1 頭髮和頭帶、2 後腦的皮膚（y > 1.58，再下面是脖子）、3 脖子和耳朵
+  const m = me.player, bare = (e) => {
     const s = Math.sin(e * Math.PI / 180), c = Math.cos(e * Math.PI / 180), N = 110, near = new Float32Array(N * N).fill(-9), hit = new Uint8Array(N * N), cell = (v) => Math.floor(v / 0.003 + N / 2);
-    for (const M of [body, m]) {
-      const P = [], head = []; for (let i = 0; i < M.n; i++) { const [x, y, z] = [0, 1, 2].map((j) => M.min[j] + M.pos[i * 3 + j] / 65535 * M.size[j] - [0, 1.695, -0.02][j]); P.push([x, y * c + z * s, z * c - y * s]); head.push([0, 1, 2, 3].some((k) => M.bone[i * 4 + k] === V.ID.head && M.wt[i * 4 + k] > 60)); }
+    for (const M of [me['player.face'], m]) {
+      const P = [], at = [], head = []; for (let i = 0; i < M.n; i++) { const [x, y, z] = [0, 1, 2].map((j) => M.min[j] + M.pos[i * 3 + j] / 65535 * M.size[j] - [0, 1.695, -0.02][j]); P.push([x, y * c + z * s, z * c - y * s]); at.push([x, y + 1.695]); head.push([0, 1, 2, 3].some((k) => M.bone[i * 4 + k] === V.ID.head && M.wt[i * 4 + k] > 60)); }
       for (let t = 0; t < M.t; t++) {
         const q = [0, 1, 2].map((k) => M.idx[t * 3 + k]), [A, B, C] = q.map((i) => P[i]), area = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]); if (!q.every((i) => head[i]) || Math.abs(area) < 1e-12) continue;
-        const kind = M === m ? 1 : (M.pal[q[0]] & 31) === 1 ? 2 : 3, lo = (k) => Math.max(0, cell(Math.min(A[k], B[k], C[k]))), hi = (k) => Math.min(N - 1, cell(Math.max(A[k], B[k], C[k])));
+        const mat = m.colors[M.pal[q[0]] & 31][2], skin = mat === 1 || mat === 7, kind = !skin ? 1 : at[q[0]][1] > 1.58 && Math.abs(at[q[0]][0]) < 0.085 ? 2 : 3, lo = (k) => Math.max(0, cell(Math.min(A[k], B[k], C[k]))), hi = (k) => Math.min(N - 1, cell(Math.max(A[k], B[k], C[k])));
         for (let i = lo(0); i <= hi(0); i++) for (let j = lo(1); j <= hi(1); j++) {
           const x = (i + 0.5 - N / 2) * 0.003 - A[0], y = (j + 0.5 - N / 2) * 0.003 - A[1], u = (x * (C[1] - A[1]) - (C[0] - A[0]) * y) / area, w = ((B[0] - A[0]) * y - x * (B[1] - A[1])) / area, z = A[2] + u * (B[2] - A[2]) + w * (C[2] - A[2]);
           if (u >= 0 && w >= 0 && u + w <= 1 && z > near[j * N + i]) { near[j * N + i] = z; hit[j * N + i] = kind; }
         }
       }
     }
-    const n = [0, 0, 0, 0]; for (const k of hit) n[k]++; return n[2] / (n[1] + n[2]);
-  }, [low, lower] = [20, 30].map(bare);
-  ok(low < 0.1 && lower < 0.15, `玩家低頭時，從背後看後腦到脖子都有頭髮（露出的皮膚佔 ${(low * 100).toFixed(0)}%、${(lower * 100).toFixed(0)}%）`);
+    const n = [0, 0, 0, 0]; for (const k of hit) n[k]++; return n[1] > 2000 ? n[2] / (n[1] + n[2]) : 1;
+  }, [low, lower] = m ? [20, 30].map(bare) : [1, 1];
+  ok(low < 0.05 && lower < 0.08, `玩家低頭時，從背後看後腦都有頭髮（露出的皮膚佔 ${(low * 100).toFixed(1)}%、${(lower * 100).toFixed(1)}%）`);
 }
 for (const id of Object.keys(packs)) {
   const kb = zlib.gzipSync(read(`models/${id}.js`), { level: 9 }).length / 1024, max = id === 'base' ? LIMIT.base : LIMIT.skin;
@@ -376,12 +384,12 @@ ok(any >= 3, `${any} 個造型有會飄的東西`);
 // ---------------- 5. 其他 ----------------
 // 身體擋住球拍時，球拍和持拍的前臂要先單獨畫一次：三角形重新排過，前臂和手排在最後面
 console.log('\n持拍的前臂');
-for (const [id, m] of [['boy', base.boy], ['girl', base.girl], ['player', base.player]]) {
+for (const [id, m] of people.filter((p) => p[2]).map((p) => [p[0], p[2]])) {
   if (typeof V.armLast !== 'function') { ok(false, 'view3d.js 有 armLast()'); break; }
   const { idx, from } = V.armLast(m), x = (i) => m.min[0] + (m.pos[i * 3] / 65535) * m.size[0], sum = (a) => a.reduce((s, v) => s + v, 0);
-  const arm = [...idx.slice(from)], rest = [...idx.slice(0, from)], tri = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 3) s.add([a[i], a[i + 1], a[i + 2]].join()); return s; }, all = tri([...m.idx]), now = tri([...idx]);
+  const arm = [...idx.slice(from)], rest = [...idx.slice(0, from)], tri = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 3) s.add([a[i], a[i + 1], a[i + 2]].join()); return s; }, all = tri([...m.idx]), now = tri([...idx]), elbow = m.rig.elbow[0];
   ok(idx.length === m.idx.length && from % 3 === 0 && sum(idx) === sum(m.idx) && now.size === all.size && [...all].every((t) => now.has(t)), `${id}：重排後三角形一個都沒少`);
-  ok(arm.every((i) => x(i) > R.elbow[0] - 0.05) && !rest.some((i) => x(i) > R.elbow[0] + 0.06) && (id === 'player' || arm.length > 900), `${id}：排在最後的 ${arm.length / 3} 個三角形剛好是右手的前臂和手`);
+  ok(arm.every((i) => x(i) > elbow - 0.05) && !rest.some((i) => x(i) > elbow + 0.06) && arm.length > 900, `${id}：排在最後的 ${arm.length / 3} 個三角形剛好是右手的前臂和手`);
 }
 console.log('\n其他');
 const py = (read('models/people.py').match(/BONES = \[([\s\S]*?)\]/) || [])[1] || '';
@@ -736,6 +744,135 @@ console.log('\n待機、墊步、腳步');
       ok(low > least, `${names[w]}${name}收拍時拍子不會掉下去（最低在桌面上 ${cm(low)} 公分）`);
       if (id === 'smash') ok(arm >= BEND[0], `${names[w]}扣殺收拍時手肘彎著，不是整隻手往前推直（手肘至少彎 ${arm.toFixed(0)} 度，真人 ${BEND.join('～')}）`);
     }
+  }
+})();
+// ---------------- 8. 每個人自己的身體（models/vroid.py）：手腕、接縫、裙子、會動的臉 ----------------
+// 球拍的位置由遊戲決定，每個人都一模一樣；手腕、前臂、裙子、表情照自己的骨架算
+console.log('\n每個人自己的身體');
+(() => {
+  const E = require('./engine.js'), BOT = require('./bot.js'), O = V.OWN, heroes = people.filter((p) => p[2] && p[2].rig && packs[p[0]][p[0] + '.face']), vr = read('models/vroid.py');
+  const names = vr.match(/^(TWR.*) = range\((\d+), (\d+)\)/m) || ['', '', 0, 0], sk = vr.match(/^SK0, SKN = (\d+), (\d+)/m) || [];
+  ok(names[1].split(', ').every((n, i) => O[n] === +names[2] + i) && +names[3] === O.SK0 && +sk[1] === O.SK0 && +sk[2] === O.SKN, '手腕、袖子、裙子的骨頭編號跟 models/vroid.py 一樣');
+  if (!heroes.length) return;
+  // 真的打兩局，收集 R-11 的姿勢（揮拍、腳步、得分失分的演出都有）
+  const copy = (v) => (Array.isArray(v) ? v.map(copy) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v);
+  const src = (html.match(/ {2}const v3 = [\s\S]*? {2}function playerPose\(p, now\) \{[\s\S]*?\n {2}\}\n/) || [])[0], Ks = [];
+  for (const [d, sd] of [['normal', 21], ['expert', 23]]) {
+    const rng = rand(sd), g = E.createGame(d, { rng }), bot = BOT.create({ rng, mix: { smash: 0.15, chop: 0.15, loop: 0.3, far: 0.3 } }), cheer = CH.create(), rigR = { x: 0, y: 0.2, z: g.robot.z, swing: 0, body: null };
+    const P = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', src + '\nreturn { playerPose, lastStroke, FOLLOW };')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), E.FLOOR, E.HX, E.HZ, cheer);
+    for (let i = 0; i < 60 * 45 && g.phase !== 'over'; i++) {
+      if (g.phase === 'serveWait' && g.server === 'p') E.serve(g);
+      bot.step(g, 1 / 60); E.update(g, 1 / 60);
+      for (const e of g.events) { if (e.kind === 'hit') P.lastStroke[e.who] = P.FOLLOW[e.type] ? e.type : 'drive'; if (e.kind === 'point') cheer.point(e, { p: 'player', r: 'classic' }); }
+      g.events.length = 0; Object.assign(rigR, { x: g.robot.x, y: g.robot.y, z: g.robot.z, swing: g.robot.swing }); E.updateBody(rigR, 1 / 60);
+      Ks.push(copy(P.playerPose(rigR, i * 1000 / 60)));
+    }
+  }
+  // 每個人自己的得分、失分動作（舉手、張開手），從頭演到尾
+  const shows = (id, who) => {
+    const out = [], g = E.createGame('normal', { rng: rand(3) }), cheer = CH.create(), rigR = { x: 0, y: 0.2, z: g.robot.z, swing: 0, body: null }, me = who === 'p' ? g.pad : rigR;
+    const { playerPose } = new Function('E', 'game', 'reduced', 'isLocalPvp', 'isPvp', 'clamp', 'FLOOR', 'HX', 'HZ', 'cheer', src + '\nreturn { playerPose };')(E, g, false, () => false, () => false, (v, a, b) => (v < a ? a : v > b ? b : v), E.FLOOR, E.HX, E.HZ, cheer);
+    E.updateBody(rigR, 1 / 60); g.phase = 'dead';
+    for (const kind of Object.keys(CH.SHOWS[id])) { cheer.start(who, id, kind, 0); for (let i = 0; i < 110; i++) { const K = playerPose(me, out.length * 100 + i * 1000 / 60); if (!(i % 5)) out.push(copy(K)); } }
+    return out;
+  };
+  const D = 180 / Math.PI, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], acos = (c) => Math.acos(Math.max(-1, Math.min(1, c))) * D, L = (a) => [-a[0], a[1], a[2]], X = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const opts = (K, st) => ({ look: [K.look.x, K.look.y, K.look.z], hb: K.hb, hold: K.hold, eye: [0, 2.9, 4.9], st, k: 0.15, yaw: 30 });
+  // 裙子上有沒有被腿穿破的洞：從前面（yaw 度）看過去，皮膚的上面和下面都是裙子。回傳幾平方公分
+  const peek = (m) => {
+    const w = (i, f) => [0, 1, 2, 3].reduce((s, k) => s + (f(m.bone[i * 4 + k]) ? m.wt[i * 4 + k] / 255 : 0), 0), legs = ['thighR', 'thighL', 'shinR', 'shinL'].map((b) => V.ID[b]), C = 0.005, NX = 220, NY = 180, near = new Float64Array(NX * NY), hit = new Uint8Array(NX * NY), q = new Float64Array(m.n * 3);
+    const kind = Array.from({ length: m.n }, (_, i) => (w(i, (b) => b >= O.SK0 && b < O.SK0 + O.SKN) > 0.02 ? 1 : m.colors[m.pal[i] & 31][2] === 1 && w(i, (b) => legs.includes(b)) > 0.5 ? 2 : 0)), tris = [];
+    for (let t = 0; t < m.t; t++) { const v = [0, 1, 2].map((k) => m.idx[t * 3 + k]); if (kind[v[0]] && v.every((i) => kind[i] === kind[v[0]])) tris.push(v); }
+    const used = [...new Set(tris.flat())].map((i) => [i, [0, 1, 2].map((k) => m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k]), [0, 1, 2, 3].filter((k) => m.wt[i * 4 + k]).map((k) => [m.bone[i * 4 + k], m.wt[i * 4 + k] / 255])]);
+    return (M, K, yaw) => {
+      const c = Math.cos(yaw / D), s = Math.sin(yaw / D); near.fill(-9); hit.fill(0);
+      for (const [i, p, bones] of used) { const a = [0, 0, 0]; for (const [b, k] of bones) { const r = V.mulPoint(M, b, p); for (let j = 0; j < 3; j++) a[j] += r[j] * k; } const x = a[0] - K.hip.x, z = a[2] - K.hip.z, far = s * x + c * z; q[i * 3] = (c * x - s * z) / C + NX / 2; q[i * 3 + 1] = ((a[1] + 0.11) * 0.978 - far * 0.208) / C + NY / 2; q[i * 3 + 2] = far * 0.978 + a[1] * 0.208; }
+      for (const [a, b, d] of tris) {
+        const ax = q[a * 3], ay = q[a * 3 + 1], bx = q[b * 3] - ax, by = q[b * 3 + 1] - ay, dx = q[d * 3] - ax, dy = q[d * 3 + 1] - ay, A = bx * dy - dx * by; if (Math.abs(A) < 1e-9) continue;
+        for (let y = Math.max(0, Math.ceil(ay + Math.min(0, by, dy) - 0.5)); y <= Math.min(NY - 1, ay + Math.max(0, by, dy) - 0.5); y++) for (let x = Math.max(0, Math.ceil(ax + Math.min(0, bx, dx) - 0.5)); x <= Math.min(NX - 1, ax + Math.max(0, bx, dx) - 0.5); x++) {
+          const px = x + 0.5 - ax, py = y + 0.5 - ay, u = (px * dy - dx * py) / A, v = (bx * py - px * by) / A; if (u < 0 || v < 0 || u + v > 1) continue;
+          const z = q[a * 3 + 2] * (1 - u - v) + q[b * 3 + 2] * u + q[d * 3 + 2] * v, g = y * NX + x; if (z > near[g]) { near[g] = z; hit[g] = kind[a]; }
+        }
+      }
+      let n = 0;
+      for (let x = 0; x < NX; x++) for (let y = 1; y < NY - 1; y++) { const g = y * NX + x; if (hit[g] !== 2) continue; let below = false, above = false; for (let j = 1; j <= 20 && j <= y; j++) if (hit[g - j * NX] === 1 && near[g - j * NX] > near[g] - 0.03) below = true; for (let j = 1; j <= 40 && y + j < NY; j++) if (hit[g + j * NX] === 1) above = true; if (below && above) n++; }
+      return n * C * C * 1e4;
+    };
+  };
+  for (const [id, name, m] of heroes) {
+    const F = packs[id][id + '.face'], r = m.rig, own = V.ownRig(rig, r), worst = { blade: 0, gap: 0, size: 0, twist: 0, thin: 1 }; let broken = 0;
+    ok(/^data:image\/webp;base64,/.test(m.tex || '') && m.uv && m.uv.length === m.n * 2 && F.uv && F.uv.length === F.n * 2, `${name}：衣服、頭髮和臉有自己的貼圖`);
+    // ---- 手臂 ----
+    const sides = [['R', (v) => v], ['L', L]].map(([s, c]) => {
+      const B = { arm: V.ID['arm' + s], fore: V.ID['fore' + s], tw: O['TW' + s], wr: O['WR' + s], hand: s === 'R' ? V.ID.handR : O.HBL, sw: O['SW' + s] }, el = c(r.elbow), wr = c(r.wrist), ax = dirTo(el, wr), l = dist(el, wr), skin = [];
+      for (let i = 0; i < m.n; i++) { // 前臂的皮膚：在第幾段（手肘 0～手腕 9）、離中心線多遠
+        const w = [0, 1, 2, 3].filter((k) => m.wt[i * 4 + k]).map((k) => [m.bone[i * 4 + k], m.wt[i * 4 + k] / 255]), p = [0, 1, 2].map((k) => m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k]), t = dot(p.map((x, k) => x - el[k]), ax) / l;
+        if (w.every(([b]) => b === B.fore || b === B.tw || b === B.wr || b === B.hand) && t > 0.05 && t < 0.98) skin.push({ w, p, j: Math.floor(t * 10), far: dist(p, along(el, ax, t * l)) });
+      }
+      return { B, sh: c(r.shoulder), el, wr, ax, skin };
+    });
+    ok(sides.every((s) => s.skin.length > 60), `${name}：兩隻前臂各有 ${sides.map((s) => s.skin.length).join('、')} 個頂點`);
+    const sA = {}, sB = {}, hole = r.skirt ? peek(m) : null, holes = []; let nth = 0;
+    for (const K of Ks) {
+      const A = V.poseBones(rig, K, opts(K, sA)), { M, hand } = V.poseBones(own, K, opts(K, sB)), at = (b, p) => V.mulPoint(M, b, p), long = dist([K.handR.x, K.handR.y, K.handR.z], [K.blade.x, K.blade.y, K.blade.z]);
+      if (M.some((x) => !Number.isFinite(x))) { broken++; continue; }
+      worst.blade = Math.max(worst.blade, dist(along(A.hand.o, A.hand.f[0], long), along(hand.o, hand.f[0], long)));
+      if (hole && !(nth++ % 18)) holes.push(Math.max(...[0, 40, -40].map((yaw) => hole(M, K, yaw))));
+      for (const { B, sh, el, wr, ax, skin } of sides) {
+        const a = at(B.fore, el), w = at(B.hand, wr), u = dirTo(a, w), sum = new Float64Array(10), n = new Float64Array(10);
+        worst.gap = Math.max(worst.gap, dist(at(B.arm, el), a), dist(at(B.fore, wr), w), dist(at(B.wr, wr), w), dist(at(B.arm, sh), at(B.sw, sh)), dist(at(B.arm, sh), at(V.ID.chest, sh))); // 前後兩根骨頭算出來要是同一點
+        for (const b of [B.arm, B.fore, B.tw, B.wr, B.sw]) for (const k of lens(M, b)) worst.size = Math.max(worst.size, Math.abs(k - 1));
+        const turn = acos((X.reduce((s, e) => s + dot(V.mulDir(M, B.wr, e), V.mulDir(M, B.hand, e)), 0) - 1) / 2), bend = acos(dot(V.mulDir(M, B.wr, ax), V.mulDir(M, B.hand, ax))); worst.twist = Math.max(worst.twist, turn - bend); // 手腕的皮膚到手：只有彎，沒有扭
+        for (const v of skin) { const p = [0, 0, 0]; for (const [b, k] of v.w) { const q = at(b, v.p); for (let i = 0; i < 3; i++) p[i] += q[i] * k; } const t = dot(p.map((x, i) => x - a[i]), u); sum[v.j] += dist(p, along(a, u, t)) / v.far; n[v.j]++; }
+        for (let j = 0; j < 10; j++) if (n[j]) worst.thin = Math.min(worst.thin, sum[j] / n[j]);
+      }
+    }
+    ok(!broken && worst.blade < 1e-6, `${name}：打兩局（${Ks.length} 格），拍面中心跟共用的骨架在同一個位置（差 ${(worst.blade * 1000).toFixed(1)} 公釐）`);
+    ok(worst.gap < 0.002, `${name}：肩膀、手肘、手腕都接得起來（最多差 ${(worst.gap * 1000).toFixed(1)} 公釐）`);
+    ok(worst.size < 0.15, `${name}：手臂沒有被拉長或壓扁（最多 ${(worst.size * 100).toFixed(1)}%）`);
+    ok(worst.twist < 5, `${name}：手腕只會彎，扭轉都在前臂（手腕最多扭 ${worst.twist.toFixed(1)} 度）`);
+    ok(worst.thin > 0.6, `${name}：手翻過來時前臂不會像糖果紙一樣扭細（最細的地方還有原本的 ${(worst.thin * 100).toFixed(0)}%）`);
+    // ---- 上衣的接縫：袖子和身體是分開的兩塊布，同一個位置的頂點要一起動。看這個人自己的得分、失分動作（舉手、張開手）和打球的動作 ----
+    {
+      const torso = [V.ID.chest, V.ID.pelvis, V.ID.armR, V.ID.armL, V.ID.foreR, V.ID.foreL, O.TWR, O.TWL, O.WRR, O.WRL, O.SWR, O.SWL], cloth = (i) => [0, 2, 3, 5].includes(m.colors[m.pal[i] & 31][2]) && [0, 1, 2, 3].every((k) => !m.wt[i * 4 + k] || torso.includes(m.bone[i * 4 + k]));
+      const first = new Map(), twins = []; for (let i = 0; i < m.n; i++) if (cloth(i)) { const q = [0, 1, 2].map((k) => Math.round((m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k]) * 5000)).join(); if (first.has(q)) twins.push([first.get(q), i]); else first.set(q, i); }
+      let gap = 0; const st = {};
+      for (const K of [...shows(id, id === 'player' ? 'p' : 'r'), ...Ks.filter((_, i) => !(i % 25))]) {
+        const { M } = V.poseBones(own, K, opts(K, st)), put = (i) => { const p = [0, 1, 2].map((k) => m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k]), a = [0, 0, 0]; for (let k = 0; k < 4; k++) { const w = m.wt[i * 4 + k] / 255; if (!w) continue; const r = V.mulPoint(M, m.bone[i * 4 + k], p); for (let j = 0; j < 3; j++) a[j] += r[j] * w; } return a; };
+        for (const [a, b] of twins) gap = Math.max(gap, dist(put(a), put(b)));
+      }
+      ok(twins.length > 100 && gap < 0.006, `${name}：舉手、揮拍時袖子和身體的接縫不會裂開（最多差 ${(gap * 1000).toFixed(1)} 公釐）`);
+    }
+    // ---- 上衣：不能比共用的身體鼓太多（反手引拍時手和球拍收在身體前面，會沉進去）。紮進裙頭的部分要跟著骨盆（不然彎腰時會穿出來），放在短褲外面的下襬要跟著短褲 ----
+    const waist = +(read('models/outfit.py').match(/^WAIST = ([\d.]+)/m) || [])[1], chest = (i) => [0, 1, 2, 3].reduce((s, k) => s + (m.bone[i * 4 + k] === V.ID.chest ? m.wt[i * 4 + k] / 255 : 0), 0), at0 = (i, k) => m.min[k] + m.pos[i * 3 + k] / 65535 * m.size[k], body = [...Array(m.n).keys()].filter((i) => chest(i) > 0.02 && m.colors[m.pal[i] & 31][2] === 0), front = Math.max(...body.filter((i) => chest(i) > 0.5 && at0(i, 1) > 1.1 && at0(i, 1) < 1.38).map((i) => -at0(i, 2)));
+    const tail = r.skirt ? waist : 0.95; ok(body.length > 200 && front < 0.115 && body.every((i) => at0(i, 1) > tail), `${name}：上衣前面只凸出 ${(front * 100).toFixed(1)} 公分，${r.skirt ? '裙頭' : '下襬'}（${tail} 公尺）以下的部分跟著骨盆和腿`);
+    // ---- 裙子：腰下面一圈，第 0 片在正前面，往右手邊數 ----
+    if (r.skirt) {
+      ok(holes.length > 250 && Math.max(...holes) < 1, `${name}：打兩局，大腿沒有把裙子穿破（看了 ${holes.length} 格的正面和兩側，破洞最大 ${Math.max(...holes).toFixed(1)} 平方公分）`);
+      const cloth = [...Array(m.n).keys()].filter((i) => m.wt[i * 4] && [0, 1, 2, 3].some((k) => m.wt[i * 4 + k] && m.bone[i * 4 + k] >= O.SK0 && m.bone[i * 4 + k] < O.SK0 + O.SKN)), low = Math.min(...cloth.map((i) => at0(i, 1)));
+      const across = (y) => Math.max(...cloth.filter((i) => Math.abs(at0(i, 1) - y) < 0.035).map((i) => at0(i, 0))) * 100, [hips, mid, hem] = [0.20, 0.10, 0].map((h) => across(low + h)); // 半寬（公分）
+      ok(mid - hips > 1.2 && hem - mid > 1.2, `${name}：裙子是 A 字，越往下越寬（離裙襬 20、10、0 公分的地方半寬 ${hips.toFixed(1)}、${mid.toFixed(1)}、${hem.toFixed(1)} 公分），不會像燈籠`);
+      const stand = (right, left) => { // 兩條大腿朝哪裡（右手邊幾度、往前幾度），人站直面向 -z
+        const K = pose([0, 0], 0, 0, 0.6, 0.1, 0); for (const [s, [x, z]] of [['R', right], ['L', left]]) { const h = K['hip' + s], d = [Math.sin(x / D), 0, -Math.sin(z / D)], q = dirTo([0, 0, 0], [d[0], -Math.sqrt(Math.max(0.01, 1 - d[0] * d[0] - d[2] * d[2])), d[2]]); K['knee' + s] = v3(along([h.x, h.y, h.z], q, 0.395)); K['ank' + s] = v3(along([h.x, h.y, h.z], q, 0.79)); }
+        return K;
+      };
+      const lift = (K, st, k) => { const { M } = V.poseBones(own, K, { st, k }); return r.skirt.map((q, i) => { const a = i / O.SKN * 2 * Math.PI, d = V.mulDir(M, O.SK0 + i, q.slice(3)); return Math.atan2(d[0] * Math.sin(a) - d[2] * Math.cos(a), -d[1]) * D; }); };
+      const down = lift(stand([0, 0], [0, 0]), {}, 1), rest = r.skirt.map((q) => Math.acos(-q[4]) * D), raised = lift(stand([0, 65], [0, 0]), {}, 1), apart = lift(stand([40, 0], [-40, 0]), {}, 1);
+      ok(down.every((t, i) => Math.abs(t - rest[i]) < 6), `${name}：站直時裙子自然往下垂（跟做好的樣子最多差 ${Math.max(...down.map((t, i) => Math.abs(t - rest[i]))).toFixed(0)} 度）`);
+      ok(raised[0] >= 60 && Math.abs(raised[6] - down[6]) < 3, `${name}：大腿往前抬 65 度時前面的裙子跟著掀起 ${raised[0].toFixed(0)} 度，後面還是垂著`);
+      ok(apart[3] >= 35 && apart[9] >= 35 && apart[0] < 30 && apart[6] < 30, `${name}：兩腳張開時中間的裙子垂下來擋著（前 ${apart[0].toFixed(0)} 度、後 ${apart[6].toFixed(0)} 度）`);
+      const st = {}, seen = [lift(stand([0, 65], [0, 0]), st, 0.15)[0]]; for (let i = 0; i < 60; i++) seen.push(lift(stand([0, 0], [0, 0]), st, 0.15)[0]);
+      ok(seen[1] > seen[0] * 0.6 && seen.every((t, i) => !i || t <= seen[i - 1] + 1e-6) && Math.abs(seen[60] - down[0]) < 1, `${name}：腿放下來時裙子慢慢落下，不是一格就貼回去（第 1 格還有 ${seen[1].toFixed(0)} 度，1 秒後回到 ${seen[60].toFixed(0)} 度）`);
+    }
+    // ---- 表情：臉是真的網格 ----
+    const calm = { t: 0, mood: 'idle', focus: false, blink: false, look: 0, reduced: false }, run = (to, n, from) => { let w = V.mood(Object.assign({}, calm, from), null); for (let i = 1; i <= n; i++) w = V.mood(Object.assign({}, calm, to, { t: i * 1000 / 60 }), w); return w; };
+    const one = run({ mood: 'happy' }, 1), late = run({ mood: 'happy' }, 60), wink = run({ blink: true }, 3), cut = V.mood(Object.assign({}, calm, { t: 16, mood: 'happy', reduced: true }), V.mood(calm, null));
+    ok(one.happy > 0.05 && one.happy < 0.5 && late.happy > 0.99 && wink.shut > 0.85 && cut.happy === 1, `${name}：表情慢慢換（第 1 格 ${(one.happy * 100).toFixed(0)}%），眨眼快（3 格 ${(wink.shut * 100).toFixed(0)}%），「減少動態效果」時直接換好`);
+    const flat = new DataView(V.interleave(F)), none = { happy: 0, sad: 0, focus: 0, shut: 0, look: 0 }, shaped = (w) => { const dv = new DataView(V.interleave(F)); V.shapeFace(F, Object.assign({}, none, w), dv, 24); return dv; };
+    const pos = (dv, i) => [0, 1, 2].map((k) => dv.getUint16(i * 24 + k * 2, true) / 65535 * F.size[k]), all = [...Array(F.n).keys()], iris = all.filter((i) => (F.pal[i] & 31) === F.iris), moved = (w) => { const dv = shaped(w); return Math.max(...all.map((i) => dist(pos(dv, i), pos(flat, i)))) * 1000; }, side = (w) => { const dv = shaped(w); return iris.reduce((s, i) => s + pos(dv, i)[0] - pos(flat, i)[0], 0) / iris.length * 1000; };
+    const far = Object.keys(F.moves).map((k) => [k, moved({ [k]: 1 })]);
+    ok(moved({}) < 0.01 && ['happy', 'sad', 'focus', 'shut'].every((k) => far.some((x) => x[0] === k && x[1] > 3 && x[1] < 50)), `${name}：沒有表情時臉跟做好的一樣，每種表情都會動（最多 ${far.map((x) => x[0] + ' ' + x[1].toFixed(0)).join('、')} 公釐）`);
+    ok(iris.length > 10 && side({ look: 3 }) < -2 && side({ look: -3 }) > 2 && Math.abs(side({ look: 3 })) < 12, `${name}：眼珠會往看的那一邊轉（看畫面右邊時往自己的左手邊移 ${(-side({ look: 3 })).toFixed(1)} 公釐）`);
   }
 })();
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');

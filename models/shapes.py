@@ -74,11 +74,13 @@ class Part:
         self.bone = np.zeros((len(self.v), 4), dtype=int)
         self.wt = np.zeros((len(self.v), 4))
         self.wt[:, 0] = 1
-        self.line = 1.0  # 外框線的粗細（0 = 不畫外框）
+        self.line = 1.0  # 外框線的粗細（0 = 不畫外框），也可以每個頂點不一樣
+        self.uv = None   # 貼圖座標（0～1，左上角是 0），沒有貼圖的不用
 
     def copy(self):
         p = Part(self.v.copy(), self.t.copy(), self.n.copy(), self.pal, self.u.copy())
-        p.ao, p.bone, p.wt, p.line = self.ao.copy(), self.bone.copy(), self.wt.copy(), self.line
+        p.ao, p.bone, p.wt, p.line = self.ao.copy(), self.bone.copy(), self.wt.copy(), np.copy(self.line) if np.ndim(self.line) else self.line
+        p.uv = None if self.uv is None else self.uv.copy()
         return p
 
     def move(self, x, y=None, z=None):
@@ -129,11 +131,6 @@ class Part:
         self.pal = pal
         return self
 
-    def outline(self, k):
-        self.line = k
-        return self
-
-
 def vertex_normals(v, t):
     n = np.zeros_like(v)
     fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
@@ -150,6 +147,8 @@ def join(parts, pal=None):
         off += len(p.v)
     q = Part(np.concatenate(vs), np.concatenate(ts), np.concatenate(ns), parts[0].pal if pal is None else pal, np.concatenate(us))
     q.ao, q.bone, q.wt, q.line = np.concatenate(aos), np.concatenate(bs), np.concatenate(ws), parts[0].line
+    if any(p.uv is not None for p in parts):
+        q.uv = np.concatenate([np.zeros((len(p.v), 2)) if p.uv is None else p.uv for p in parts])
     return q
 
 
@@ -233,28 +232,6 @@ def spline(pts, n):
     return f(np.linspace(0, d[-1], n))
 
 
-def strand(path, w, th, out, pal=0, u=None, K=6, tip=0.0, root=0.55, fat=0.4):
-    """一束頭髮：截面像鏡片（外側鼓、裡面平），尾端收成尖的。
-    w、th：最寬、最厚的地方的一半（公尺）　root：髮根有多寬（比例）　fat：最寬的地方在哪裡（0 髮根～1 髮尾）"""
-    path = np.asarray(path, float)
-    N = len(path)
-    s = np.linspace(0, 1, N)
-    prof = np.where(s < fat, lerp(root, 1.0, smoothstep(0, fat, s)), 1 - (1 - tip) * (np.maximum(s - fat, 0) / (1 - fat)) ** 1.7)
-    prof = np.maximum(prof, 0.02)
-    _, o, side = frames(path, out)
-    shape = {4: [(1, 0), (0, 1), (-1, 0), (0, -0.55)],
-             6: [(1, 0), (0.5, 0.86), (-0.5, 0.86), (-1, 0), (-0.5, -0.45), (0.5, -0.45)],
-             8: [(1, 0), (0.68, 0.7), (0, 1), (-0.68, 0.7), (-1, 0), (-0.6, -0.42), (0, -0.55), (0.6, -0.42)]}[K]
-    w, th = np.broadcast_to(w, N), np.broadcast_to(th, N)
-    rings = [path[k] + sum_cols(shape, side[k] * w[k] * prof[k], o[k] * th[k] * prof[k]) for k in range(N)]
-    return loft(rings, 'round', 'round', pal, u)
-
-
-def sum_cols(shape, a, b):
-    q = np.asarray(shape, float)
-    return q[:, :1] * a + q[:, 1:] * b
-
-
 # ---------------- 融合曲面（距離函數）：衣服、手、鞋子這種要連成一塊的東西 ----------------
 def smin(a, b, k):
     h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
@@ -280,14 +257,6 @@ def sd_cone(p, a, b, ra, rb):
     ab = b - a
     t = np.clip(((p - a) @ ab) / max(float(ab @ ab), 1e-12), 0, 1)
     return np.linalg.norm(p - a - t[..., None] * ab, axis=-1) - (ra + (rb - ra) * t)
-
-
-def sd_box(p, c, half, r=0.0, m=None):
-    q = p - np.asarray(c, float)
-    if m is not None:
-        q = q @ np.asarray(m, float)
-    d = np.abs(q) - (np.asarray(half, float) - r)
-    return np.linalg.norm(np.maximum(d, 0), axis=-1) + np.minimum(d.max(-1), 0) - r
 
 
 def grad(f, v, e=5e-4):
@@ -358,6 +327,7 @@ def split(part, fn):
     d = np.asarray(fn(part.v, part.n), float)
     d = np.where(np.abs(d) < 1e-7, 1e-7, d)
     v, n, u, ao, bone, wt = [list(x) for x in (part.v, part.n, part.u, part.ao, part.bone, part.wt)]
+    lined, uv, line = np.ndim(part.line) > 0, list(np.zeros((len(part.v), 2)) if part.uv is None else part.uv), list(np.broadcast_to(part.line, len(part.v)))
     cut, sides = {}, {1: [], -1: []}
 
     def mid(a, b):
@@ -367,6 +337,7 @@ def split(part, fn):
             k = d[a] / (d[a] - d[b])
             v.append(lerp(part.v[a], part.v[b], k)); n.append(unit(lerp(part.n[a], part.n[b], k)))
             u.append(lerp(part.u[a], part.u[b], k)); ao.append(lerp(part.ao[a], part.ao[b], k))
+            uv.append(lerp(uv[a], uv[b], k)); line.append(line[a] if k < 0.5 else line[b])
             w = {}
             for q, r in ((a, 1 - k), (b, k)):
                 for bb, ww in zip(part.bone[q], part.wt[q]):
@@ -388,14 +359,15 @@ def split(part, fn):
         ab, ac = mid(a, b), mid(a, c)
         sides[s[k]].append((a, ab, ac))
         sides[-s[k]] += [(ab, b, c), (ab, c, ac)]
-    V, N, U, A, B, Wt = (np.array(x) for x in (v, n, u, ao, bone, wt))
+    V, N, U, A, B, Wt, T, L = (np.array(x) for x in (v, n, u, ao, bone, wt, uv, line))
     out = []
     for s in (1, -1):
         t = np.array(sides[s], dtype=int).reshape(-1, 3)
         used, inv = np.unique(t, return_inverse=True)
         q = Part(V[used], inv.reshape(-1, 3), N[used], part.pal, U[used]) if len(t) else None
         if q is not None:
-            q.ao, q.bone, q.wt, q.line = A[used], B[used], Wt[used], part.line
+            q.ao, q.bone, q.wt, q.line = A[used], B[used], Wt[used], L[used] if lined else part.line
+            q.uv = None if part.uv is None else T[used]
         out.append(q)
     return out
 

@@ -19,6 +19,7 @@
   const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
   const angle = (a, b, ax) => Math.atan2(dot(cross(a, b), ax), dot(a, b)); // 繞著 ax，從 a 轉到 b 要轉多少
   const spin = (a, ax, t) => add(a.map((x) => x * Math.cos(t)), cross(ax, a), Math.sin(t)); // a 繞著（跟它垂直的）ax 轉 t
+  const arc = (from, to, v) => { const ax = cross(from, to), c = dot(from, to); return add(add(v.map((x) => x * c), cross(ax, v), 1), ax, dot(ax, v) / Math.max(1 + c, 0.02)); }; // from 用最短的弧轉到 to，v 跟著轉多少
   // 三個互相垂直的方向：第一個照 a，第二個盡量靠近 b
   function frame(a, b) {
     const x = unit(a);
@@ -61,15 +62,14 @@
   }
 
   // ---------------- 模型資料 ----------------
-  // models/*.js：META 是目錄（每一段從第幾個位元組開始），DATA 是 base64
+  // models/*.js：META 是目錄（每一段從第幾個位元組開始），DATA 是 base64；人物（目錄裡有 z）是 unpack 的格式
   function decode(models) {
-    const s = atob(models.DATA);
-    const b = new Uint8Array(s.length);
-    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
-    const out = {};
+    const out = {}; let b = null;
     for (const id of Object.keys(models.META)) {
       const m = models.META[id];
       if (!m.n) { out[id] = m; continue; }
+      if (m.z) { out[id] = unpack(m, models.DATA); continue; }
+      if (!b) { const s = atob(models.DATA); b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); }
       const u8 = (o, k) => new Uint8Array(b.buffer, o, k), n = m.n;
       out[id] = Object.assign({}, m, {
         pos: new Uint16Array(b.buffer, m.pos, n * 3), nrm: new Int8Array(b.buffer, m.nrm, n * 2), pal: u8(m.pal, n), ao: u8(m.ao, n), u: u8(m.u, n),
@@ -78,22 +78,66 @@
     }
     return out;
   }
-  // 合成一條頂點資料，每個頂點 20 位元組：位置 u16×3、法線 i8×2、顏色 u8、遮蔽 u8、光澤 u8、空 1、骨頭 u8×4、權重 u8×4
+  // models/build.py 的 squeeze()：一欄一欄排，一個字元是一個數字，記的是「跟上一個頂點差多少」。z：從第幾個字元開始、位置的三個倍率、每一欄用幾個位元組
+  function unpack(m, s) {
+    const n = m.n, z = m.z; let at = z[0], col = 4;
+    const read = (n) => {
+      const v = new Int32Array(n);
+      for (let p = 0, c = z[col++]; p < c; p++) for (let i = 0; i < n; i++) { const q = s.charCodeAt(at++); v[i] += (q < 127 ? q - 32 : q - 66) << (8 * p); }
+      return v;
+    };
+    const fill = (A, size, k, mul, v) => { let a = 0; const lo = A instanceof Int8Array ? -127 : 0, hi = A instanceof Uint16Array ? 65535 : lo ? 127 : 255; for (let i = 0; i < n; i++) { a += v[i] & 1 ? -(v[i] + 1) / 2 : v[i] / 2; A[i * size + k] = clamp(a * mul, lo, hi); } };
+    const out = Object.assign({}, m, { idx: new Uint16Array(m.t * 3), pos: new Uint16Array(n * 3), nrm: new Int8Array(n * 2), pal: new Uint8Array(n), ao: new Uint8Array(n), u: new Uint8Array(n), bone: new Uint8Array(n * 4), wt: new Uint8Array(n * 4), uv: new Uint16Array(n * 2) });
+    for (let i = 0, seen = 0, v = read(m.t * 3); i < v.length; i++) { out.idx[i] = seen - v[i]; if (!v[i]) seen++; } // 0 = 第一次出現的頂點
+    for (let k = 0; k < 3; k++) fill(out.pos, 3, k, z[1 + k], read(n));
+    for (let k = 0; k < 2; k++) fill(out.nrm, 2, k, 2, read(n));
+    fill(out.pal, 1, 0, 1, read(n)); fill(out.ao, 1, 0, 8, read(n)); fill(out.u, 1, 0, 2, read(n));
+    for (let k = 0; k < 4; k++) { const v = read(n); for (let i = 0; i < n; i++) out.bone[i * 4 + k] = v[i]; }
+    const left = new Int32Array(n).fill(255); // 權重加起來是 255，第一個是剩下的
+    for (let k = 1; k < 4; k++) { const v = read(n); for (let i = 0; i < n; i++) { out.wt[i * 4 + k] = v[i] * 8; left[i] -= v[i] * 8; } }
+    for (let i = 0; i < n; i++) out.wt[i * 4] = left[i];
+    for (let k = 0; k < 2; k++) fill(out.uv, 2, k, 16, read(n));
+    for (const key of Object.keys(m.moves || {})) { const d = out['move.' + key] = new Int8Array(n * 3); for (let k = 0; k < 3; k++) fill(d, 3, k, 2, read(n)); }
+    return out;
+  }
+  // 合成一條頂點資料，每個頂點 20 位元組：位置 u16×3、法線 i8×2、顏色 u8、遮蔽 u8、光澤 u8、空 1、骨頭 u8×4、權重 u8×4；有貼圖的再加 4 位元組：貼圖座標 u16×2
   function interleave(m) {
-    const n = m.n, buf = new ArrayBuffer(n * 20), dv = new DataView(buf);
+    const n = m.n, size = m.uv ? 24 : 20, buf = new ArrayBuffer(n * size), dv = new DataView(buf);
     for (let i = 0; i < n; i++) {
-      const o = i * 20;
+      const o = i * size;
       for (let k = 0; k < 3; k++) dv.setUint16(o + k * 2, m.pos[i * 3 + k], true);
       dv.setInt8(o + 6, m.nrm[i * 2]); dv.setInt8(o + 7, m.nrm[i * 2 + 1]);
       dv.setUint8(o + 8, m.pal[i]); dv.setUint8(o + 9, m.ao[i]); dv.setUint8(o + 10, m.u[i]);
       for (let k = 0; k < 4; k++) { dv.setUint8(o + 12 + k, m.bone[i * 4 + k]); dv.setUint8(o + 16 + k, m.wt[i * 4 + k]); }
+      if (m.uv) { dv.setUint16(o + 20, m.uv[i * 2], true); dv.setUint16(o + 22, m.uv[i * 2 + 1], true); }
     }
     return buf;
   }
 
+  // ---------------- 表情（臉是真的網格，眼皮、嘴巴會動） ----------------
+  // 每種表情存的是每個頂點要移動多少，照比例加起來。st：{ mood, focus, blink, look, t（毫秒）, reduced }
+  // 回傳每種表情現在的比例；慢慢追過去，眨眼快一點
+  function mood(st, was) {
+    const w = { happy: st.mood === 'happy' ? 1 : 0, sad: st.mood === 'sad' ? 1 : 0, focus: st.focus && st.mood !== 'happy' && st.mood !== 'sad' ? 1 : 0, shut: st.blink && st.mood !== 'happy' ? 1 : 0, look: st.look || 0 };
+    const dt = was ? clamp((st.t - was.t) / 1000, 0, 0.1) : 0;
+    if (was && !st.reduced) for (const k of Object.keys(w)) w[k] = was[k] + (w[k] - was[k]) * (1 - Math.exp(-dt * (k === 'shut' ? 45 : k === 'look' ? 30 : 11)));
+    w.t = st.t;
+    return w;
+  }
+  // 照比例算出每個頂點的位置，寫進 dv（interleave 的格式）。眼珠（m.iris 那一色）繞著眼球轉，才會貼著眼白
+  function shapeFace(m, w, dv, size) {
+    const on = Object.keys(m.moves).filter((k) => Math.abs(w[k]) > 0.004).map((k) => [m['move.' + k], m.moves[k] * w[k]]), { n, min, pos, pal, iris, eyes } = m;
+    const q = [0, 0, 0], big = m.size, R = 0.055, a = (-w.look * 0.0021) / R, c = Math.cos(a), s = Math.sin(a);
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 3; k++) { const j = i * 3 + k; let v = min[k] + (pos[j] / 65535) * big[k]; for (let t = 0; t < on.length; t++) v += on[t][0][j] * on[t][1]; q[k] = v; }
+      if ((pal[i] & 31) === iris) { const e = eyes[q[0] > 0 ? 0 : 1], x = q[0] - e[0], z = q[2] - e[2] - R; q[0] = e[0] + x * c - z * s; q[2] = e[2] + R + x * s + z * c; }
+      for (let k = 0; k < 3; k++) dv.setUint16(i * size + k * 2, clamp(Math.round(((q[k] - min[k]) / big[k]) * 65535), 0, 65535), true);
+    }
+  }
+
   // 把持拍的前臂和手（右手肘以下）的三角形排到最後面，才能單獨畫：身體擋住球拍時要先畫這一段
   function armLast(m) {
-    const w = (i) => { let s = 0; for (let k = 0; k < 4; k++) if (m.bone[i * 4 + k] === ID.foreR || m.bone[i * 4 + k] === ID.handR) s += m.wt[i * 4 + k]; return s; };
+    const mine = [ID.foreR, ID.handR, TWR, WRR], w = (i) => { let s = 0; for (let k = 0; k < 4; k++) if (mine.includes(m.bone[i * 4 + k])) s += m.wt[i * 4 + k]; return s; };
     const rest = [], arm = [];
     for (let i = 0; i < m.idx.length; i += 3) { const t = m.idx.subarray(i, i + 3); (w(t[0]) + w(t[1]) + w(t[2]) > 382 ? arm : rest).push(t[0], t[1], t[2]); } // 382 = 三個頂點加起來超過一半
     return { idx: new Uint16Array(rest.concat(arm)), from: rest.length };
@@ -104,7 +148,10 @@
   // poseBones 把 index.html 的 playerPose() 算出來的關節位置換成每根骨頭的 3×4 矩陣（一根 12 個數字，一列一列排）
   const BONES = ['pelvis', 'chest', 'head', 'armL', 'foreL', 'handL', 'armR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
   const ID = {}; BONES.forEach((n, i) => { ID[n] = i; });
-  const CHAIN0 = BONES.length, MAX_BONES = 32, FISTL = 31; // FISTL：左手握拳（models/people.py 的 hand_fist），跟張開的左手只顯示一個
+  const CHAIN0 = BONES.length, FISTL = 31; // FISTL：左手握拳，跟張開的左手只顯示一個
+  // 人物（models/vroid.py）多出來的骨頭：TW 前臂中段（手腕轉的角度的一半）、WR 手腕（轉到底，方向跟前臂一樣）、HBL 左手背（不管張開還是握拳都在）、SW 袖子（跟著上臂擺，不跟著自轉）
+  // SK0 開始的 SKN 根是裙子：腰下面一圈，從正前面往右手邊數，一片一根
+  const TWR = 32, TWL = 33, WRR = 34, WRL = 35, HBL = 36, SWR = 37, SWL = 38, SK0 = 39, SKN = 12, MAX_BONES = SK0 + SKN, OWN = { TWR, TWL, WRR, WRL, HBL, SWR, SWL, SK0, SKN };
   function makeRig(r) {
     const m = (v) => [-v[0], v[1], v[2]], fwd = [0, 0, -1], up = [0, 1, 0], right = [1, 0, 0], down = [0, -1, 0];
     const arm = unit(sub(r.hand, r.shoulder)), hipR = [r.hipX, r.hip[1], 0], kneeR = [r.hipX, r.knee, 0], ankR = [r.hipX, r.ankle, 0];
@@ -116,6 +163,22 @@
       thighL: [m(hipR), down, fwd], shinL: [m(kneeR), down, fwd], footL: [m(ankR), up, fwd],
     };
     return { bones: BONES.map((n) => ({ o: R[n][0], f: frame(R[n][1], R[n][2]) })), upper: len(sub(r.elbow, r.shoulder)), fore: len(sub(r.hand, r.elbow)), blade: r.blade };
+  }
+  // 每個人自己的手臂：肩膀比共用的骨架窄、手腕會彎會轉。r 是 models/vroid.py 的 rig()：肩膀、手肘、手腕的位置，兩隻手的中心、拍柄（或手指）的方向、手心的方向
+  // 身體和腿的關節位置跟共用的骨架一樣
+  function ownRig(rig, r) {
+    const m = (v) => [-v[0], v[1], v[2]], fwd = [0, 0, -1], arm = unit(sub(r.elbow, r.shoulder)), bones = rig.bones.slice(), mid = mix(r.elbow, r.wrist, 0.5);
+    const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], hand = (h) => ({ o: h.o, f: frame(h.y, h.palm) });
+    for (const [k, c] of [['R', (v) => v], ['L', m]]) {
+      bones[ID['arm' + k]] = { o: c(r.shoulder), f: frame(c(arm), fwd) }; bones[ID['fore' + k]] = { o: c(r.elbow), f: frame(c(arm), fwd) };
+      const palm = c(r.palm), i = k === 'R' ? 0 : 1;
+      bones[[TWR, TWL][i]] = { o: c(mid), f: frame(c(arm), palm) }; bones[[WRR, WRL][i]] = { o: c(r.wrist), f: frame(c(arm), palm) };
+      bones[[SWR, SWL][i]] = { o: c(r.shoulder), f: axes };
+    }
+    bones[ID.handR] = hand(r.handR); bones[ID.handL] = bones[HBL] = hand(r.handL);
+    const inHand = (b, v) => b.f.map((x) => dot(v, x)), grip = (b, c) => ({ at: inHand(b, sub(c(r.wrist), b.o)), arm: inHand(b, c(arm)), palm: inHand(b, c(r.palm)) }); // 手腕的位置、前臂和手心的方向，用手的座標表示
+    (r.skirt || []).forEach((q, i) => { const o = q.slice(0, 3), a = (i / SKN) * 2 * Math.PI; bones[SK0 + i] = { o, f: frame(q.slice(3), [Math.sin(a), 0, -Math.cos(a)]) }; });
+    return Object.assign({}, rig, { bones, own: { sho: r.shoulder[0], arm, skirt: !!r.skirt, gripR: grip(bones[ID.handR], (v) => v), gripL: grip(bones[ID.handL], m) }, upper: len(sub(r.elbow, r.shoulder)), lower: len(sub(r.wrist, r.elbow)), fore: len(sub(r.handR.o, r.elbow)) });
   }
   function setBone(out, rig, b, at, f, stretch) {
     const R = rig.bones[b], o = b * 12, s = stretch || 1;
@@ -165,9 +228,11 @@
 
   // K：playerPose() 的結果；K.cheer 是得分、失分的演出（cheer.js）要頭和兩隻手朝哪裡，照 w（持拍手是 wr）混進來。o：{ look 眼睛看的地方, yaw 頭最多轉幾度, tilt 頭最多抬幾度, down 頭最多低幾度, neck 脖子跟胸口最多差幾度, hb 正手 0～反手 1, hold 拿著球 0～1, eye 鏡頭的位置（給了才會把球拍轉過來）, st 每個人自己的狀態, k 平滑的速度 0～1 }
   function poseBones(rig, K, o, out) {
-    const M = out || new Float32Array(MAX_BONES * 12), s = K.s, st = o.st || {}, k = o.k === undefined ? 1 : o.k;
-    const hip = arr(K.hip), hL = arr(K.hipL), hR = arr(K.hipR), sL = arr(K.shL), sR = arr(K.shR), up = [0, 1, 0];
+    const M = out || new Float32Array(MAX_BONES * 12), s = K.s, st = o.st || {}, k = o.k === undefined ? 1 : o.k, own = rig.own;
+    const hip = arr(K.hip), hL = arr(K.hipL), hR = arr(K.hipR), up = [0, 1, 0];
+    let sL = arr(K.shL), sR = arr(K.shR);
     const sc = mix(sL, sR, 0.5), spine = unit(sub(sc, hip)), right = unit(sub(sR, sL));
+    if (own) { sR = add(sc, right, own.sho); sL = add(sc, right, -own.sho); } // 肩膀比較窄：手的位置不變，手肘重新算
     setBone(M, rig, ID.pelvis, hip, frame(sub(hR, hL), mix(up, spine, 0.5)));
     const F = frame(right, spine);
     setBone(M, rig, ID.chest, sc, F);
@@ -190,8 +255,8 @@
       setBone(M, rig, ID[names[0]], a, frame(d1, b), len(d1) / l1);
       setBone(M, rig, ID[names[1]], j, frame(d2, b), len(d2) / l2);
     };
-    const bl = arr(K.blade), eL = arr(K.elL), hold = o.hold || 0;
-    let eR = arr(K.elR), wR = arr(K.handR), old = sub(bl, wR), f = arr(K.dirs.face);
+    const bl = arr(K.blade), hold = o.hold || 0;
+    let eR = arr(K.elR), eL = arr(K.elL), wR = arr(K.handR), old = sub(bl, wR), f = arr(K.dirs.face);
     const wL = add(arr(K.handL), up, -0.034 * hold); // 球放在手掌上面，手要低一點
     const pole = (p, a, j, e) => (p ? arr(p) : (() => { const m = mix(a, e, 0.5), q = sub(j, m), ax = unit(sub(e, a)); const r = add(q, ax, -dot(q, ax)); return len(r) > 1e-3 ? unit(r) : [0, -1, 0]; })());
     const pR = pole(K.poleR, sR, eR, wR);
@@ -204,8 +269,9 @@
     let H = [y, red, cross(y, red)];
     if (Q && Q.wr) H = Q.mix(H, Q.R, Q.wr, mem.r);
     if (o.eye || Q && Q.wr) { wR = add(bl, H[0], -len(sub(bl, wR))); eR = elbow(sR, wR, rig.upper, rig.fore, pR); } // 拍面中心不動，手腕和手肘跟著拍子轉
-    limb(['armR', 'foreR'], sR, eR, wR, pR, rig.upper, rig.fore);
-    limb(['armL', 'foreL'], sL, eL, wL, pole(K.poleL, sL, eL, wL), rig.upper, rig.fore);
+    const pL = pole(K.poleL, sL, eL, wL);
+    if (own) eL = elbow(sL, wL, rig.upper, rig.fore, pL);
+    else { limb(['armR', 'foreR'], sR, eR, wR, pR, rig.upper, rig.fore); limb(['armL', 'foreL'], sL, eL, wL, pL, rig.upper, rig.fore); }
     setBone(M, rig, ID.handR, wR, H);
     // 另一隻手：平常手心朝內，拿球時手心朝上
     const palm = mix(unit(add(right, body, 0.6)), up, hold);
@@ -214,8 +280,29 @@
       const f = unit(sub(wL, eL)), ax = cross(body, f), l = len(ax), n = l < 1e-4 ? right : spin(right, unit(ax), Math.atan2(l, dot(body, f)));
       open = Q.mix(open, frame(f, n), Math.max(smooth(Q.w / 0.4), smooth((Math.abs(dot(f, unit(palm))) - 0.55) / 0.3) * smooth(Q.w / 0.12)), mem.o);
     }
-    setBone(M, rig, ID.handL, wL, Q ? Q.mix(open, Q.L, Q.w, mem.l) : open);
+    const HL = Q ? Q.mix(open, Q.L, Q.w, mem.l) : open;
+    setBone(M, rig, ID.handL, wL, HL);
     M.copyWithin(FISTL * 12, ID.handL * 12, ID.handL * 12 + 12);
+    if (own) {
+      // 手腕的位置由手決定，手肘再從肩膀和手腕算出來。前臂轉的角度：先把手腕的彎扣掉（手用最短的弧轉到跟前臂同一個方向），剩下的才是前臂在轉；
+      // 從「自然垂下、手心朝身體」算起，轉到底的在手腕，前臂中段轉一半
+      const whole = (names, a, w, hand, g, side, pole, key) => {
+        const of = (q) => add(add(hand[0].map((v) => v * q[0]), hand[1], q[1]), hand[2], q[2]);
+        const wr = add(w, of(g.at), 1), j = elbow(a, wr, rig.upper, rig.lower, pole), b = pole.map((v) => -v), d = unit(sub(wr, j));
+        setBone(M, rig, ID[names[0]], a, frame(sub(j, a), b), len(sub(j, a)) / rig.upper);
+        setBone(M, rig, ID[names[1]], j, frame(d, b), len(sub(wr, j)) / rig.lower);
+        const n0 = spin(frame(d, b)[1], d, (-side * Math.PI) / 2), was = st[key]; let t = angle(n0, arc(of(g.arm), d, of(g.palm)), d);
+        if (was !== undefined) { t += 2 * Math.PI * Math.round((was - t) / (2 * Math.PI)); if (Math.abs(t) > 3.3) t -= Math.sign(t) * 2 * Math.PI; } // 轉超過半圈才換邊，不會來回跳
+        st[key] = t;
+        const turned = (q) => { const n = spin(n0, d, q); return [d, n, cross(d, n)]; };
+        setBone(M, rig, names[2], mix(j, wr, 0.5), turned(t / 2)); setBone(M, rig, names[3], wr, turned(t)); // 換邊時中段一次轉過去：手臂是圓的看不出來，慢慢轉反而會扭細
+        // 袖子：從站直時的方向，用最短的弧轉到上臂現在的方向
+        const from = add(add(F[0].map((v) => v * side * own.arm[0]), F[1], own.arm[1]), F[2], own.arm[2]), to = unit(sub(j, a));
+        setBone(M, rig, names[4], a, F.map((v) => arc(from, to, v)));
+      };
+      whole(['armR', 'foreR', TWR, WRR, SWR], sR, wR, H, own.gripR, 1, pR, 'twR'); whole(['armL', 'foreL', TWL, WRL, SWL], sL, wL, HL, own.gripL, -1, pL, 'twL');
+      M.copyWithin(HBL * 12, ID.handL * 12, ID.handL * 12 + 12);
+    }
     for (let i = 0, h = (Q && Q.fist ? ID.handL : FISTL) * 12; i < 12; i++) M[h + i] = i % 4 === 3 ? wL[i >> 2] : 0; // 不用的那隻手縮成一點
     // 腿：膝蓋往前凸
     const leg = (names, a, j, e, toe) => {
@@ -227,7 +314,32 @@
     };
     leg(['thighR', 'shinR', 'footR'], hR, arr(K.kneeR), arr(K.ankR), arr(K.dirs.toeR));
     leg(['thighL', 'shinL', 'footL'], hL, arr(K.kneeL), arr(K.ankL), arr(K.dirs.toeL));
+    if (own && own.skirt) skirt(M, rig, [[hR, unit(sub(arr(K.kneeR), hR))], [hL, unit(sub(arr(K.kneeL), hL))]], st.skirt = st.skirt || [], k);
     return { M, hand: { o: wR, f: H }, s, look: clamp((yw - want) / D / 8, -3.5, 3.5) * (Q ? 1 - Q.w : 1) - (Q ? Q.ey * Q.w : 0) }; // look：頭沒轉到的角度由眼睛補，在臉的圖上要偏幾公分（圖是從正面看的，右邊是自己的左手邊）
+  }
+
+  // 裙子：腰下面一圈布，每一片決定往外掀幾度、往外墊高多少。平常往下垂（一半照重力、一半跟著骨盆），大腿抬到那個方向時跟著大腿掀起來，
+  // 再整片墊高到剛好蓋住大腿（身體往前傾時裙頭會低到大腿旁邊，只照角度掀，腿會穿出來）；兩條腿中間沒有東西頂著，會垂下來擋住。
+  // thighs：兩條大腿的 [大腿根, 方向]。was：上一格每一片的角度和墊高，放下來時慢一點，看起來才像布
+  const DRAPE = [0.10, 0.20, 0.30, 0.37], thick = (s) => 0.121 - 0.125 * s; // 沿著裙子量幾個地方（公尺）；離大腿根 s 公尺的地方大腿多粗，加上布離腿 1.3 公分
+  function skirt(M, rig, thighs, was, k) {
+    const D = Math.PI / 180, ease = (i, v) => (was[i] = was[i] > v ? was[i] + (v - was[i]) * Math.min(1, k * 1.5) : v);
+    for (let i = 0; i < SKN; i++) {
+      const R = rig.bones[SK0 + i], a = (i / SKN) * 2 * Math.PI, w = mulDir(M, ID.pelvis, [Math.sin(a), 0, -Math.cos(a)]), out = unit([w[0], 0, w[2]]), d = mulDir(M, ID.pelvis, R.f[0]), o = mulPoint(M, ID.pelvis, R.o);
+      const rest = Math.acos(clamp(-R.f[0][1], -1, 1)), base = Math.max(8 * D, rest + (Math.atan2(dot(d, out), -d[1]) - rest) * 0.45); let t = base, lift = 0;
+      for (const [, q] of thighs) {
+        const l = Math.hypot(q[0], q[2]), c = l > 1e-5 ? (q[0] * out[0] + q[2] * out[2]) / l : 0; // 大腿在這一片的方向上抬了幾度
+        t = Math.max(t, base + Math.max(0, Math.atan2(l * c, -q[1]) - base) * smooth((c - 0.25) / 0.7));
+      }
+      t = ease(i, t);
+      const dir = add([0, -Math.cos(t), 0], out, Math.sin(t)), nor = add([0, Math.sin(t), 0], out, Math.cos(t));
+      for (const [hip, q] of thighs) for (const s of DRAPE) {
+        const c = sub(add(o, dir, s), hip), along = dot(c, q), m = add(c, q, -along), n = add(nor, q, -dot(nor, q)), A = Math.max(0.2, dot(n, n)), r = thick(clamp(along, 0.05, 0.42));
+        const near = -dot(m, n) / A, far = Math.max(0, len(add(m, n, near)) - (0.14 + s) * 0.27); // 往外墊高 near 時離大腿的中心最近；這一片管左右各 15 度
+        if (far < r) { const up = near + Math.sqrt((r * r - far * far) / A); lift = Math.max(lift, up * smooth((dot(add(c, nor, up), q) - 0.04) / 0.12)); } // 大腿根後面沒有腿，不用墊
+      }
+      setBone(M, rig, SK0 + i, add(o, nor, ease(SKN + i, lift)), frame(dir, out));
+    }
   }
 
   // ---------------- 會飄的東西：馬尾、圍巾、尾巴 ----------------
@@ -292,9 +404,9 @@ float shadowAt(vec3 P, float bias) {
 }
 `;
   // 有骨架的模型。同一個頂點程式也用來畫影子（uEdge.x < 0）和外框（uEdge.x > 0：往法線方向推出去，只畫背面）
-  const VS_BODY = HEAD + `layout(location=0) in vec3 aPos; layout(location=1) in vec2 aOct; layout(location=2) in vec4 aMat; layout(location=3) in uvec4 aBone; layout(location=4) in vec4 aWt;
+  const VS_BODY = HEAD + `layout(location=0) in vec3 aPos; layout(location=1) in vec2 aOct; layout(location=2) in vec4 aMat; layout(location=3) in uvec4 aBone; layout(location=4) in vec4 aWt; layout(location=5) in vec2 aUV;
 uniform mat4 uVP; uniform vec3 uMin, uSize, uCamX, uCamY; uniform vec4 uBone[${MAX_BONES * 3}]; uniform vec4 uPal[64]; uniform vec2 uFlat; uniform vec4 uEdge;
-out vec3 vP; out vec3 vN; out vec3 vQ; out vec3 vBase; out vec3 vShade; out vec3 vA;
+out vec3 vP; out vec3 vN; out vec3 vQ; out vec3 vBase; out vec3 vShade; out vec3 vA; out vec2 vUV;
 const float LINE[8] = float[8](0., .25, .5, .75, 1., 1.25, 1.5, 2.);
 void main() {
   vec3 p = uMin + aPos * uSize, n = vec3(aOct, 1. - abs(aOct.x) - abs(aOct.y));
@@ -304,13 +416,13 @@ void main() {
   vec3 P = vec3(dot(r0, h), dot(r1, h), dot(r2, h)), N = normalize(vec3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)));
   P.y = uFlat.x + (P.y - uFlat.x) * uFlat.y;
   int code = int(aMat.x * 255. + .5), id = code & 31;
-  vP = P; vN = N; vQ = p; vBase = uPal[id * 2].rgb; vShade = uPal[id * 2 + 1].rgb; vA = vec3(aMat.y, aMat.z, uPal[id * 2].a);
+  vP = P; vN = N; vQ = p; vUV = aUV; vBase = uPal[id * 2].rgb; vShade = uPal[id * 2 + 1].rgb; vA = vec3(aMat.y, aMat.z, uPal[id * 2].a);
   gl_Position = uVP * vec4(P, 1.);
-  if (vA.z > 5.5) gl_Position = vec4(2., 2., 2., 1.); // 這一格顏色不畫（玩家背後的 1 和 2 做在同一個模型裡）
+  if (vA.z > 5.5 && vA.z < 6.5) gl_Position = vec4(2., 2., 2., 1.); // 這一格顏色不畫（玩家背後的 1 和 2 做在同一個模型裡）
   if (uEdge.x > 0.) {
     vec2 d = vec2(dot(N, uCamX), dot(N, uCamY));
     gl_Position.xy += d / max(length(d), .25) * uEdge.yz * uEdge.x * LINE[code >> 5] * gl_Position.w;
-    if (LINE[code >> 5] == 0.) gl_Position = vec4(2., 2., 2., 1.);
+    if (LINE[code >> 5] == 0. && uPal[id * 2].a != 7.) gl_Position = vec4(2., 2., 2., 1.); // 新的臉：五官附近是 0、旁邊不是，丟掉的話中間的三角形會被拉得很長
   }
 }`;
   // 看穿：玩家站在鏡頭和球桌中間時，擋住球桌的部分變半透明，才看得到球。
@@ -331,24 +443,25 @@ float hole(vec3 P, vec3 E) {
   return 1. - 1.2 * uGhost * (1. - smoothstep(uPad.w, uPad.w * 1.5, r)) * smoothstep(0., .07, d - k);
 }
 `;
-  const FS_TOON = HEAD + SHADOW + GHOST + `in vec3 vP; in vec3 vN; in vec3 vQ; in vec3 vBase; in vec3 vShade; in vec3 vA; out vec4 o;
-uniform vec3 uEye, uKey, uRim, uCamX, uCamY; uniform float uInk, uTape; uniform sampler2D uFace; uniform vec3 uHead; uniform vec4 uTint;
+  const FS_TOON = HEAD + SHADOW + GHOST + `in vec3 vP; in vec3 vN; in vec3 vQ; in vec3 vBase; in vec3 vShade; in vec3 vA; in vec2 vUV; out vec4 o;
+uniform vec3 uEye, uKey, uRim, uCamX, uCamY; uniform float uInk, uTape; uniform sampler2D uTex; uniform vec4 uTint;
+// 材質：0 布、1 皮膚、2 頭髮、3 亮面、4 不打光、6 不畫、7 臉、8 眼睛和睫毛
 void main() {
+  vec4 tx = texture(uTex, vUV); // 沒有貼圖的模型是一張全白的圖。透明的部分顏色已經乘過透明度
   float al = min(ghost(vP, uEye), hole(vP, uEye));
   if (uPad.w > 0.) al = mix(al, 1., smoothstep(.24, .35, vQ.x)); // 持拍的前臂和手不變透明
-  if (uInk > 0.) { o = vec4(mix(vShade * vShade * .55, vec3(1., .97, .90), uTape), mix(1., al, .62)); return; } // 外框線留得比較清楚，看得出人在哪裡
+  if (uInk > 0.) { o = vec4(mix(vShade * vShade * tx.rgb * tx.rgb * .55, vec3(1., .97, .90), uTape), mix(1., al, .62)); return; } // 外框線留得比較清楚，看得出人在哪裡
   vec3 N = normalize(vN), V = normalize(uEye - vP);
   float ao = vA.x, m = vA.z, nv = max(dot(N, V), 0.), k = dot(N, uKey) * .5 + .5, sh = mix(1., shadowAt(vP + N * .014, .0012), smoothstep(-.05, .4, dot(N, SUN))); // 燈在正上方，直的面不算影子，胸前才不會整片暗掉
-  bool skin = m > .5 && m < 1.5, hair = m > 1.5 && m < 2.5, shiny = m > 2.5 && m < 3.5, plain = m > 3.5 && m < 4.5, face = m > 4.5;
-  k *= mix(face ? .9 : .62, 1., smoothstep(.15, .95, ao));
-  float soft = skin ? .07 : face ? .12 : .035, t = smoothstep(.47 - soft, .47 + soft, k);
-  vec3 base = vBase, shade = vShade;
-  if (face) {
-    t = mix(1., smoothstep(.2, .42, k), .8);
-    vec3 q = vQ - uHead; vec2 uv = vec2(-q.x / .0089 + 13.5, -q.y / .00857 + 18.) / vec2(27., 36.);
-    vec4 f = texture(uFace, uv); float on = 1. - smoothstep(-.045, -.02, q.z);
-    vec3 c = mix(shade, base, t); c = mix(c, f.rgb / max(f.a, .001), f.a * on);
-    c *= mix(.9, 1., mix(1., sh, .35)); c += pow(1. - nv, 3.) * .10;
+  sh = mix(sh, 1., .6); // 皺褶畫在貼圖上，影子要淡一點，不然頭髮的影子落在淺色的肩膀上像髒髒的一塊
+  bool skin = m > .5 && m < 1.5, hair = m > 1.5 && m < 2.5, shiny = m > 2.5 && m < 3.5, plain = m > 3.5 && m < 4.5;
+  k *= mix(.84, 1., smoothstep(.15, .95, ao));
+  float soft = skin ? .07 : .035, t = smoothstep(.47 - soft, .47 + soft, k);
+  vec3 base = vBase * tx.rgb, shade = vShade * tx.rgb;
+  if (m > 7.5 && m < 8.5) { o = vec4(base * mix(.9, 1., mix(1., sh, .35)) * uTint.rgb, tx.a) * al; return; } // 眼睛、睫毛、眉毛：不分亮暗面。疊上去時顏色要先乘過透明度，看穿時才會跟著變淡
+  if (m > 6.5 && m < 7.5) { // 臉：大致是亮的，邊緣和下巴才有柔和的影子
+    vec3 c = mix(shade, base, mix(1., smoothstep(.16, .46, k), .85));
+    c *= mix(.93, 1., mix(1., sh, .35)); c += pow(1. - nv, 3.) * .08;
     o = vec4(c * uTint.rgb, al); return;
   }
   if (hair) {
@@ -362,7 +475,7 @@ void main() {
   vec3 c = mix(shade, base, t);
   c *= mix(vec3(1.), mix(vec3(.90, .92, .97), vec3(1.), sh), hair ? .5 : 1.);
   float rim = smoothstep(.58, .86, 1. - nv) * smoothstep(-.15, .55, dot(N, uRim));
-  c += rim * mix(vec3(.24, .30, .33), base, .35) * (hair ? .55 : .7);
+  c += rim * mix(vec3(.24, .30, .33), base, .35) * (hair ? .12 : .7); // 頭髮是一束一束的，每一束的邊都亮會很碎
   if (shiny) { vec3 H = normalize(uKey + V); c += pow(max(dot(N, H), 0.), 46.) * .55 * t; }
   if (plain) c = base;
   o = vec4(c * uTint.rgb, al);
@@ -460,11 +573,11 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
   const rgb = (s) => s.split(',').map((v) => Number(v) / 255);
 
   // ---------------- 畫 ----------------
-  // o：{ drawFace(ctx, id, state) 把臉畫到貼圖上 }。沒有 WebGL2 時回傳 null
-  function create(canvas, base, o) {
+  // 沒有 WebGL2 時回傳 null
+  function create(canvas, base) {
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
     if (!gl) return null;
-    const data = decode(base), rig = makeRig(data.rig);
+    const data = decode(base), rig = makeRig(data.rig), rigs = {};
     const prog = (vs, fs) => {
       const p = gl.createProgram(), sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([k, src]) => { const s = gl.createShader(k); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
       gl.linkProgram(p);
@@ -483,18 +596,19 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const quad = () => { gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const meshes = {};
-    function mesh(id) {
-      if (meshes[id]) return meshes[id];
-      const m = data[id], vao = gl.createVertexArray(), { idx, from } = armLast(m);
+    function upload(m) {
+      const vao = gl.createVertexArray(), { idx, from } = m.solid === undefined ? armLast(m) : { idx: m.idx, from: m.idx.length }, size = m.uv ? 24 : 20, buf = interleave(m), vbo = gl.createBuffer();
       gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, interleave(m), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, buf, m.moves ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-      const at = (l, n, type, off, norm) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, norm, 20, off); };
+      const at = (l, n, type, off, norm) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, norm, size, off); };
       at(0, 3, gl.UNSIGNED_SHORT, 0, true); at(1, 2, gl.BYTE, 6, true); at(2, 4, gl.UNSIGNED_BYTE, 8, true); at(4, 4, gl.UNSIGNED_BYTE, 16, true);
-      gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, 20, 12);
+      gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, size, 12);
+      if (m.uv) at(5, 2, gl.UNSIGNED_SHORT, 20, true);
       gl.bindVertexArray(null);
-      return (meshes[id] = { vao, n: idx.length, arm: from, min: m.min, size: m.size });
+      return { vao, vbo, buf, n: idx.length, arm: from, solid: m.solid === undefined ? idx.length : m.solid * 3, min: m.min, size: m.size };
     }
+    const mesh = (id) => meshes[id] || (meshes[id] = upload(data[id]));
     const palettes = {};
     function palette(key, colors) {
       if (palettes[key]) return palettes[key];
@@ -502,7 +616,7 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       colors.forEach(([b, s, m], i) => { a.set([...hex(b), m], i * 8); a.set([...hex(s), 0], i * 8 + 4); });
       return (palettes[key] = a);
     }
-    // 貼圖：遠景、地板的光（還沒載入時先用一個顏色頂著）、臉
+    // 貼圖：遠景、地板的光（還沒載入時先用一個顏色頂著）
     const tex = (unitN, w, h, px, mip) => {
       const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unitN); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -511,7 +625,23 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       if (mip) gl.generateMipmap(gl.TEXTURE_2D);
       return t;
     };
-    const T = { back: tex(1, 1, 1, new Uint8Array([12, 34, 44, 255]), true), floor: tex(2, 1, 1, new Uint8Array([165, 160, 155, 255]), true) };
+    const T = { back: tex(1, 1, 1, new Uint8Array([12, 34, 44, 255]), true), floor: tex(2, 1, 1, new Uint8Array([165, 160, 155, 255]), true), white: tex(5, 1, 1, new Uint8Array([255, 255, 255, 255])) };
+    // 每個人自己的貼圖（臉、眼睛、衣服、頭髮在同一張）。顏色先乘上透明度，睫毛的邊緣縮小時才不會混到別的顏色
+    const skins = {};
+    function loadSkin(id) {
+      return new Promise((ok, no) => {
+        const im = new Image();
+        im.onload = () => {
+          if (gl.isContextLost()) { ok(); return; }
+          const t = tex(5, 1, 1, null);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+          skins[id] = t; ok();
+        };
+        im.onerror = () => no(new Error('tex ' + id)); im.src = data[id].tex;
+      });
+    }
     const image = (name, t, unitN) => {
       const src = data[name] && data[name].src; if (!src) return;
       const im = new Image();
@@ -519,23 +649,16 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       im.src = src;
     };
     image('back', T.back, 1); image('floor', T.floor, 2);
-    const FACE = 256;
-    function makeFace() {
-      const c = document.createElement('canvas'); c.width = c.height = FACE;
-      return { c, x: c.getContext('2d'), key: '', t: tex(3, FACE, FACE, null, true) };
-    }
-    function paintFace(F, id, st) {
-      const key = [id, st.mood, st.blink, st.focus, Math.round(st.look * 3), st.mood === 'sad' && !st.reduced ? Math.floor(st.t / 60) : 0].join();
-      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, F.t);
+    // 表情有變才重算臉的頂點。F 是這個人自己的一份（index.html 存著），兩個人用同一個造型時表情才不會一樣
+    function moveFace(F, id, st) {
+      const m = data[id + '.face'];
+      if (F.id !== id) { F.id = id; F.mesh = upload(m); F.w = null; F.key = ''; }
+      F.w = mood(st, F.w);
+      const key = Object.keys(m.moves).map((k) => Math.round(F.w[k] * 60)).join() + ',' + Math.round(F.w.look * 12);
       if (key === F.key) return;
       F.key = key;
-      const x = F.x; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, FACE, FACE);
-      x.setTransform(FACE / 27, 0, 0, FACE / 36, (FACE * 13.5) / 27, (FACE * 84) / 36); // 畫布剛好放得下臉（skins.js 的座標：x ±13.5、y -84～-48）
-      if (o && o.drawFace) o.drawFace(x, id, st);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, F.c);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.generateMipmap(gl.TEXTURE_2D);
+      shapeFace(m, F.w, new DataView(F.mesh.buf), 24);
+      gl.bindBuffer(gl.ARRAY_BUFFER, F.mesh.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, F.mesh.buf);
     }
     // 影子圖
     const SM = 1024, shadowTex = gl.createTexture(), shadowFb = gl.createFramebuffer();
@@ -574,15 +697,15 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       if (u.uEye) gl.uniform3fv(u.uEye, eye);
       if (u.uCamX) gl.uniform3fv(u.uCamX, camX); if (u.uCamY) gl.uniform3fv(u.uCamY, camY);
       if (u.uShadow) gl.uniform1i(u.uShadow, 4); if (u.uLight) gl.uniformMatrix4fv(u.uLight, false, LIGHT);
-      if (u.uBack) gl.uniform1i(u.uBack, 1); if (u.uFloor) gl.uniform1i(u.uFloor, 2); if (u.uFace) gl.uniform1i(u.uFace, 3);
+      if (u.uBack) gl.uniform1i(u.uBack, 1); if (u.uFloor) gl.uniform1i(u.uFloor, 2); if (u.uTex) gl.uniform1i(u.uTex, 5);
       if (u.uTint) gl.uniform4fv(u.uTint, tint);
       return u;
     };
     const KEY = unit([-0.40, 0.56, 0.72]), RIM = unit([0.35, 0.45, -0.82]);
-    function setModel(u, id, M) { const m = mesh(id); gl.uniform3fv(u.uMin, m.min); gl.uniform3fv(u.uSize, m.size); if (M) gl.uniform4fv(u.uBone, M); gl.bindVertexArray(m.vao); return m; }
-    const drawM = (m, arm) => gl.drawElements(gl.TRIANGLES, arm ? m.n - m.arm : m.n, gl.UNSIGNED_SHORT, arm ? m.arm * 2 : 0); // arm：只畫持拍的前臂和手
+    function setModel(u, id, M, own) { const m = own || mesh(id); gl.uniform3fv(u.uMin, m.min); gl.uniform3fv(u.uSize, m.size); if (M) gl.uniform4fv(u.uBone, M); gl.bindVertexArray(m.vao); return m; }
+    const drawM = (m, arm) => gl.drawElements(gl.TRIANGLES, arm ? m.n - m.arm : m.solid, gl.UNSIGNED_SHORT, arm ? m.arm * 2 : 0); // arm：只畫持拍的前臂和手
 
-    // 一個人：{ skin, M 骨頭矩陣, hand, face, ghost, flat, colors }
+    // 一個人：{ skin, M 骨頭矩陣, hand, face 表情, own 自己的一份臉（一開始給 {}）, ghost, flat, colors }
     const IDENT = new Float32Array(MAX_BONES * 12); for (let i = 0; i < MAX_BONES; i++) { IDENT[i * 12] = IDENT[i * 12 + 5] = IDENT[i * 12 + 10] = 1; }
     const paddleM = new Float32Array(12);
     function paddleMatrix(h) { // 球拍的座標：y 往拍頭、-z 是紅面，原點在手心
@@ -592,14 +715,19 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     }
     const NOFLAT = [0, 1];
     function partsOf(p) {
-      const m = data[p.skin];
-      return [[m.base, p.M], [p.skin, p.M]].filter(([id]) => data[id]);
+      const F = p.own && p.own.id === p.skin ? p.own.mesh : null;
+      return [[p.skin, p.M], [p.skin + '.face', p.M, F]];
     }
     // part：'arm' 只畫球拍和拿著它的前臂、'body' 不畫球拍，沒寫就全部畫
     function drawPerson(p, u, part) {
       gl.uniform2fv(u.uFlat, p.flat || NOFLAT);
-      if (u.uPal) gl.uniform4fv(u.uPal, palette(p.key || p.skin, p.colors || data[p.skin].colors));
-      for (const [id, M] of partsOf(p)) drawM(setModel(u, id, M), part === 'arm');
+      if (u.uPal) { gl.uniform4fv(u.uPal, palette(p.key || p.skin, p.colors || data[p.skin].colors)); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, skins[p.skin] || T.white); }
+      for (const [id, M, own] of partsOf(p)) {
+        const m = setModel(u, id, M, own);
+        if (part !== 'clear') drawM(m, part === 'arm'); else if (m.solid < m.n) gl.drawElements(gl.TRIANGLES, m.n - m.solid, gl.UNSIGNED_SHORT, m.solid * 2);
+      }
+      if (part === 'clear') return;
+      if (u.uPal) gl.bindTexture(gl.TEXTURE_2D, T.white);
       if (p.hand && data.paddle && part !== 'body') {
         if (u.uPal) gl.uniform4fv(u.uPal, palette('paddle', data.paddle.colors));
         if (u.uTape) gl.uniform1f(u.uTape, part === 'arm' ? 1 : 0); // 自己的球拍邊緣是亮的（像拍緣的護邊），疊在深色的東西上也看得到
@@ -620,14 +748,18 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
     }
     function toon(p) {
       const u = use(P.toon), ghost = p.ghost || 0, see = ghost && p.hand && data.paddle, ink = p.line === 0 ? 0 : p.line || 1.3;
-      gl.uniform3fv(u.uKey, KEY); gl.uniform3fv(u.uRim, RIM); gl.uniform1f(u.uSoft, 1.4); gl.uniform3fv(u.uHead, data.rig.head);
-      if (p.face) paintFace(p.tex, p.faceId || p.skin, p.face);
+      gl.uniform3fv(u.uKey, KEY); gl.uniform3fv(u.uRim, RIM); gl.uniform1f(u.uSoft, 1.4);
+      if (p.face) moveFace(p.own, p.skin, p.face);
       const paint = (part) => { // 先上色，再畫外框線
         gl.uniform1f(u.uInk, 0); gl.uniform4f(u.uEdge, 0, 0, 0, 0); gl.cullFace(gl.BACK); drawPerson(p, u, part);
-        if (!ink) return;
-        gl.uniform1f(u.uInk, 1); gl.uniform4f(u.uEdge, ink, 2 / W, 2 / H, 0); gl.cullFace(gl.FRONT);
-        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(3, 12); // 往後推一點：衣服的皺褶裡才不會冒出黑色碎線
-        drawPerson(p, u, part); gl.cullFace(gl.BACK); gl.disable(gl.POLYGON_OFFSET_FILL);
+        if (ink) {
+          gl.uniform1f(u.uInk, 1); gl.uniform4f(u.uEdge, ink, 2 / W, 2 / H, 0); gl.cullFace(gl.FRONT);
+          gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(3, 12); // 往後推一點：衣服的皺褶裡才不會冒出黑色碎線
+          drawPerson(p, u, part); gl.cullFace(gl.BACK); gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
+        if (part === 'arm') return;
+        gl.uniform1f(u.uInk, 0); gl.uniform4f(u.uEdge, 0, 0, 0, 0); gl.disable(gl.CULL_FACE); // 眼珠、睫毛、眉毛是半透明的，最後疊上去
+        premul(); gl.depthMask(false); drawPerson(p, u, 'clear'); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
       };
       gl.uniform1f(u.uGhost, 0); gl.uniform4f(u.uPad, 0, 0, 0, 0);
       if (!ghost) { paint(); return; }
@@ -698,14 +830,19 @@ void main() { float d = abs(vV), a = max(1. - smoothstep(uCore - fwidth(d), uCor
       return true;
     }
     return {
-      gl, rig, draw, makeFace,
-      add(pack) { Object.assign(data, decode(pack)); }, // 再加一個造型（models/<造型>.js）
+      gl, rig, draw,
+      add(pack) { // 再加一個造型（models/<造型>.js）。有貼圖的要等圖片解開
+        const d = decode(pack); Object.assign(data, d);
+        for (const id of Object.keys(d)) if (d[id].rig) rigs[id] = ownRig(rig, d[id].rig);
+        return Promise.all(Object.keys(d).filter((id) => d[id].tex && !skins[id]).map(loadSkin));
+      },
+      rigOf: (id) => rigs[id] || rig,
       has: (id) => !!data[id], chains: (id) => makeChains(data[id] && data[id].chains), colors: (id) => data[id] && data[id].colors,
       get lost() { return lost || gl.isContextLost(); },
     };
   }
 
-  const API = { cameraMatrix, lightMatrix, decode, interleave, armLast, makeRig, poseBones, makeChains, stepChains, mulPoint, mulDir, frame, create, BONES, ID, CHAIN0, MAX_BONES, FISTL };
+  const API = { cameraMatrix, lightMatrix, decode, interleave, armLast, makeRig, ownRig, mood, shapeFace, poseBones, makeChains, stepChains, mulPoint, mulDir, frame, create, BONES, ID, CHAIN0, MAX_BONES, FISTL, OWN };
   if (typeof module !== 'undefined' && module.exports) { module.exports = API; return; }
   root.R11View3D = API;
 })(typeof window !== 'undefined' ? window : this);

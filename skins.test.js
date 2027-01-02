@@ -1,10 +1,9 @@
-// 造型測試：用一個假的畫布把每個造型的每種表情都畫一遍（整個角色、選單縮圖、全身模式的上半身和褲裙、3D 模型的臉和表情效果），確認
+// 造型測試：用一個假的畫布把每個造型的每種表情都畫一遍（整個角色、選單縮圖、全身模式的上半身和褲裙、3D 模型旁邊的表情效果），確認
 //   1. 每個造型的 id 不重複，名稱、說明、手臂顏色都有填
 //   2. 每個造型的打法（style）在 engine.js 的 STYLES 裡，說明裡有寫出打法
 //   3. 畫的時候不會出錯
 //   4. 沒有畫到頭頂上方太高的地方（會被計分板擋到）
 //   5. save() 和 restore() 有成對出現
-//   6. 3D 模型的臉沒有畫到貼圖外面（view3d.js 的貼圖只裝得下 x ±13.5、y -84～-48）
 // 執行：node skins.test.js
 const SK = require('./skins.js');
 const E = require('./engine.js');
@@ -67,20 +66,18 @@ const states = [
   { mood: 'happy' }, { mood: 'sad' }, { mood: 'idle', serving: true, freeHand: [20, -30] },
 ];
 for (const s of SK.list) {
-  let worst = Infinity, error = null, unbalanced = false, bad = null, out = 0;
-  for (const extra of states) for (const t of [0, 333, 777, 1500, 4200]) for (const bob of [0, 0.8]) for (const reduced of [false, true]) for (const how of ['full', 'bust', 'upper', 'bottoms', 'face', 'mood']) {
+  let worst = Infinity, error = null, unbalanced = false, bad = null;
+  for (const extra of states) for (const t of [0, 333, 777, 1500, 4200]) for (const bob of [0, 0.8]) for (const reduced of [false, true]) for (const how of ['full', 'bust', 'upper', 'bottoms', 'mood']) {
     const mc = mockCanvas();
     const st = Object.assign({ t, bob, mood: 'idle', focus: false, blink: false, look: 0, serving: false, freeSide: -1, freeHand: null, reduced, k: 2 }, extra);
-    try { if (how === 'full' || how === 'bust') SK.draw(mc.ctx, s, st, { bust: how === 'bust' }); else if (how === 'face') SK.drawFace(mc.ctx, s, st); else if (how === 'mood') SK.drawMood(mc.ctx, s, st); else SK.drawPart(mc.ctx, s, st, how); } catch (e) { error = error || e.message; continue; }
+    try { if (how === 'full' || how === 'bust') SK.draw(mc.ctx, s, st, { bust: how === 'bust' }); else if (how === 'mood') SK.drawMood(mc.ctx, s, st); else SK.drawPart(mc.ctx, s, st, how); } catch (e) { error = error || e.message; continue; }
     const r = mc.result();
     worst = Math.min(worst, r.minY); if (r.depth !== 0) unbalanced = true; bad = bad || r.bad;
-    if (how === 'face') out = Math.max(out, -13.5 - r.box[0], -84 - r.box[1], r.box[2] - 13.5, r.box[3] + 48);
   }
   ok(!error, `${s.title}：畫的時候沒有出錯${error ? '（' + error + '）' : ''}`);
   ok(!bad, `${s.title}：座標和半徑都是正常數字${bad ? '（' + bad + '）' : ''}`);
   ok(worst >= TOP_LIMIT, `${s.title}：最高畫到 y = ${worst.toFixed(1)} 公分（不能高過 ${TOP_LIMIT}）`);
   ok(!unbalanced, `${s.title}：save() 和 restore() 成對`);
-  ok(out <= 0, `${s.title}：3D 模型的臉都在貼圖裡${out > 0 ? '（超出 ' + out.toFixed(1) + ' 公分）' : ''}`);
   ok(!!(s.pal && s.pal.skin && s.pal.skin.base && s.pal.legs && s.pal.legs.shoe && s.pal.legs.main), `${s.title}：有全身模式的顏色（皮膚、褲裙、鞋子）`);
 }
 console.log(fails ? `\n${fails} 項失敗` : '\n全部通過');
