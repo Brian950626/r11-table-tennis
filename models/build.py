@@ -4,7 +4,7 @@
   venv/bin/python models/build.py            # 全部重做，約 2 分鐘
   venv/bin/python models/build.py classic    # 只重做這個人（player 是玩家）；base.js 的東西（table、arena、paddle…）也能一個一個重做，其他的沿用快取
 
-遊戲本身不需要 Blender：做好的 .js 直接放在網站上。做完要跑 node cache.test.js --fix 更新版本號。
+遊戲本身不需要 Blender：做好的 .js 直接放在網站上。對手的造型改了，還要跑 tools/thumbs.py 重拍選單的小圖。最後跑 node cache.test.js --fix 更新版本號。
 要另外下載的東西，都放在 models/.cache/（不會上傳）：
   字型 SairaCondensed-ExtraBold.ttf（Google Fonts 的 Saira Condensed，SIL Open Font License），或用 R11_FONT 指定檔案
   人物的底模 Base_Female.vrm、Base_Male.vrm（https://opengameart.org/content/vroid-studio-cc0-models，CC0。下載的 zip 改成這個檔名就可以，不用解開），或用 R11_VROID 指定資料夾

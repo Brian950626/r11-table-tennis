@@ -20,9 +20,9 @@ let html = fs.readFileSync(htmlPath, 'utf8');
 const re = /<script src="([\w-]+\.js)(?:\?v=([0-9a-f]+))?"><\/script>/g;
 const tags = [...html.matchAll(re)];
 
-// 3D 模型（models/*.js）打開 3D 畫面時才下載，版本號寫在 index.html 的 MODELS：共用的 base 一個，玩家和每個造型各一個
+// 3D 模型（models/*.js）打開 3D 畫面時才下載，版本號寫在 index.html 的 MODELS：共用的 base 一個，玩家和每個造型各一個，還有選單的小圖 thumbs
 const reModels = /const MODELS = \{([^}]*)\};/;
-const wantModels = ['base', 'player', ...require('./skins.js').list.map((s) => s.id)];
+const skinIds = require('./skins.js').list.map((s) => s.id), wantModels = ['base', 'player', ...skinIds, 'thumbs'];
 const fileOf = (id) => `models/${id}.js`;
 // 動作檢視（開發工具）：網址有 ?motion 才下載，版本號寫在 index.html 的 MOTION
 const TOOL = 'tools/motion.js', reTool = /const MOTION = '([0-9a-f]*)';/;
@@ -52,6 +52,10 @@ for (const id of wantModels) {
 }
 const extra = fs.readdirSync(path.join(__dirname, 'models')).filter((f) => f.endsWith('.js') && !wantModels.includes(f.slice(0, -3)));
 ok(!extra.length && Object.keys(listed).length === wantModels.length, extra.length ? `models/ 裡有沒用到的檔案：${extra.join('、')}` : '玩家和每個造型都有模型，沒有多出來的檔案');
+{ // 小圖裡記著拍的時候模型是哪一版
+  const from = fs.existsSync(path.join(__dirname, fileOf('thumbs'))) ? require('./' + fileOf('thumbs')).from : {}, old = skinIds.filter((id) => !fs.existsSync(path.join(__dirname, fileOf(id))) || from[id] !== hashOf(fileOf(id)));
+  ok(!old.length, old.length ? `選單的小圖是舊的，跟現在的模型不一樣：${old.join('、')}（跑 python tools/thumbs.py，再跑 node cache.test.js --fix）` : '選單的小圖是用現在的模型拍的');
+}
 
 console.log('\n動作檢視（開發工具）');
 {
