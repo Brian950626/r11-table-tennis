@@ -202,6 +202,10 @@ def make(name):
     elif name in cast.CAST:
         P = cast.CAST[name]()
         if hasattr(P, 'face'):
+            if name == 'player':  # 玩家 2：同一個模型，只換顏色
+                two = [(*cast.PLAYER2.get(n, ()), *P.pal[k][len(cast.PLAYER2.get(n, ())):]) for n, k in P.names.items()]
+                with open(os.path.join(CACHE, 'player2.pkl'), 'wb') as f:
+                    pickle.dump({'colors': two}, f)
             return anime(name, P)
         B = people.Person('b')
         cast.base_colors(B, cast.FAIR, ('#fff', '#ccc'), ('#fff', '#ccc'))
@@ -211,10 +215,6 @@ def make(name):
         out['base'] = 'boy' if P.boy else 'girl'
         out['colors'] = P.pal
         out['chains'] = P.chains
-        if name == 'player':  # 玩家 2：同一個模型，只換顏色
-            two = [(*cast.PLAYER2.get(n, ()), *P.pal[k][len(cast.PLAYER2.get(n, ())):]) for n, k in P.names.items()]
-            with open(os.path.join(CACHE, 'player2.pkl'), 'wb') as f:
-                pickle.dump({'colors': two}, f)
     else:
         raise SystemExit('沒有這個模型：' + name)
     with open(os.path.join(CACHE, name + '.pkl'), 'wb') as f:
@@ -268,8 +268,8 @@ if __name__ == '__main__':
         make(sys.argv[2])
         sys.exit(0)
     import cast
-    base = PROPS + PICTURES + ['girl', 'boy'] + ['player']  # 每次都要用到的放一個檔案，造型一個一個檔案（選到才下載）
-    skins = [n for n in cast.CAST if n != 'player']
+    base = PROPS + PICTURES  # 每次都要用到的放一個檔案，人物一個一個檔案（選到才下載）
+    skins = list(cast.CAST)
     everything = base + skins
     todo = sys.argv[1:] or everything
     # 每個模型各開一個程序，同時做
@@ -284,7 +284,7 @@ if __name__ == '__main__':
         raise SystemExit(f'{fails} 個模型失敗')
     have = lambda n: os.path.exists(os.path.join(CACHE, n + '.pkl'))
     if any(n in base for n in todo):
-        write('base', [n for n in base + ['player2'] if have(n)])
+        write('base', [n for n in base if have(n)])
     for n in skins:
         if n in todo:
-            write(n, [q for q in (n, n + '.face') if have(q)])
+            write(n, [q for q in (n, n + '.face', n + '2') if have(q)])

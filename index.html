@@ -1825,7 +1825,7 @@ button { font: inherit; color: inherit; }
   // 模型要下載，還沒好的時候先用 2D 畫面。瀏覽器不支援、下載失敗、顯示卡中途罷工、或這台裝置一直太慢，都會自己換回 2D
   const V3 = window.R11View3D || null;
   // models/*.js 的版本號（檔案內容的雜湊），node cache.test.js --fix 會更新
-  const MODELS = { base: '01fd6185', classic: '1b7d13aa', sakura: '8c6dc6e6', blaze: 'fdee34e2', neko: '0506aa32', kage: 'b86ac435', shizuka: '3a5c2a58', kaze: '1f1e69b2', nemu: 'c7255c72' };
+  const MODELS = { base: '4100e601', player: 'c89cc011', classic: '3e4f3291', sakura: '45d15e0c', blaze: '89ffee27', neko: '651ff4e9', kage: '111d13ea', shizuka: '987a5528', kaze: '9d1ba302', nemu: '15605065' };
   const d3 = { want: true, live: false, view: null, packs: {}, bodies: null, skin: '', q: 0, t: 0, n: 0, tries: 0, slow: 0, mark: 0, losses: 0 };
   try { if (localStorage.getItem('r11-3d') === '0') d3.want = false; } catch (e) { /* storage unavailable */ }
   const QUALITY = [1, 0.8, 0.62]; // 太慢時一級一級降低 3D 的解析度
@@ -1849,14 +1849,14 @@ button { font: inherit; color: inherit; }
     if (d3.view && !d3.view.lost) { show3d(true); return; }
     d3.busy = true; note3d('正在下載 3D 模型…');
     const id = skin3d();
-    Promise.all([loadModel('base'), loadModel(id)]).then(([base, pack]) => {
+    Promise.all([loadModel('base'), loadModel('player'), loadModel(id)]).then(([base, ...packs]) => {
       d3.busy = false;
       if (!d3.want) { note3d(''); return; }
       if (d3.view) { const c = $('gl').cloneNode(); $('gl').replaceWith(c); d3.view = null; } // 上一次的顯示環境壞了：換一張新的畫布
       try { d3.view = V3.create($('gl'), base, { drawFace: (x, k, st) => SK.drawFace(x, SK.byId[k] || PLAYER_FACE, st) }); } catch (e) { d3.view = null; }
       if (!d3.view) { fail3d('這個瀏覽器不支援 3D 畫面，先用原本的畫面。'); return; }
       const view = d3.view; d3.busy = true;
-      view.add(pack).then(() => { // 貼圖也要解開才開始畫
+      Promise.all(packs.map(view.add)).then(() => { // 貼圖也要解開才開始畫
         d3.busy = false; if (d3.view !== view) return;
         d3.skin = id; d3.bodies = new WeakMap(); d3.q = 0; d3.tries = 0; d3.slow = 0;
         note3d(''); if (d3.want) show3d(true);

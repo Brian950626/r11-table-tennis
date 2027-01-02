@@ -173,7 +173,7 @@ ANKLE_C, COLLAR = vec(0, 0, -0.002), (0.0365, 0.0445)  # 鞋口的中心（離�
 def crew_socks(P, stand, pal, top=0.250, out=0.0032):
     """短襪：腳和小腿往外推一點點，上緣有一圈羅紋；鞋子裡面的縮進鞋口，才不會從鞋子的側面穿出來"""
     leg, foot = vrm().mesh('Body_00_SKIN', 0), vrm().mesh('Body_00_SKIN', 1)
-    for m in (keep(leg, leg['v'][:, 1] < top), keep(foot, foot['v'][:, 1] > 0.068)):
+    for m in (cut(leg, leg['v'][:, 1] - top), keep(foot, foot['v'][:, 1] > 0.068)):
         q = stand(m)
         k = smoothstep(top - 0.045, top - 0.030, m['v'][:, 1]) * 0.0016
         v = q['v'] + q['n'] * (out + k)[:, None]

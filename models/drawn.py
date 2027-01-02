@@ -108,6 +108,12 @@ def face_skin(skin, blush, cheeks=0.5):
     a = np.clip(a, 0, 1.04)
     y, x = np.mgrid[0:H, 0:W]
     x, y = (x + 0.5) / W, (y + 0.5) / H
+    k = blur(((y < 0.155) & ((x < 0.235) | (x > 0.765))) * 1.0, 3)[..., None]  # 耳朵裡面：只留明暗，換成乾淨的膚色陰影
+    a = lerp(a, 1 - (1 - a.min(2, keepdims=True)) * vec(0.16, 0.44, 0.48), k)
+    if vrm().tag[0] == 'M':  # 男生底模的眼眶畫得很紅
+        k = np.maximum(*(np.exp(-(((x - c) / 0.115) ** 2 + ((y - 0.535) / 0.062) ** 2) ** 2) for c in (0.335, 0.665)))[..., None]
+        a = lerp(a, 1 - (1 - a) * vec(0.9, 0.62, 0.62), k)
+        a = lerp(a, 1.0, 0.38 * blur((np.abs(x - 0.5) < 0.02) & (np.abs(y - 0.645) < 0.045), 4)[..., None])  # 鼻子的線也淡一點
     for cx in (0.315, 0.685):
         d = ((x - cx) / 0.075) ** 2 + ((y - 0.655) / 0.045) ** 2
         over(a, rgb(blush), cheeks * np.exp(-d * 1.1))
@@ -140,13 +146,28 @@ def iris(size, light, main, dark, ink, pupil, slim=0.86):
     return picture(a).resize((size, size), Image.LANCZOS)
 
 
-def tinted(name, color, soft=1.0, gain=1.0):
-    """睫毛、眉毛：形狀用底模的透明度，顏色換成一種"""
+def tinted(name, color, thick=0):
+    """睫毛、眉毛：形狀用底模的透明度，顏色換成一種。thick：上下加粗幾個像素（濃眉）"""
     a = load(name)
     out = np.empty_like(a)
     out[..., :3] = rgb(color)
-    out[..., 3] = np.clip(a[..., 3] ** soft * gain, 0, 1)
+    k = a[..., 3]
+    if thick:
+        from scipy.ndimage import grey_dilation
+        y, x = np.mgrid[-thick:thick + 1, -thick:thick + 1]
+        k = blur(grey_dilation(k, footprint=np.hypot(x / 0.6, y) <= thick), 1)
+    out[..., 3] = np.clip(k, 0, 1)
     return out
+
+
+def mouth():
+    """嘴巴裡面：牙齒不變，舌頭和口腔換成乾淨的紅色。底模的深處接近黑色，遠看會像一條黑線、像鬍子"""
+    a = load('000_00_FaceMouth_00')
+    c = a[..., :3]
+    light, k = c.mean(2), smoothstep(0.06, 0.14, c.max(2) - c.min(2))[..., None]
+    ramp = np.stack([np.interp(light, (0.22, 0.34, 0.50, 0.66), rgb_row) for rgb_row in np.stack([rgb(h) for h in ('#8f2f3a', '#b53c46', '#d9595c', '#f58d88')], 1)], 2)
+    a[..., :3] = lerp(c, ramp, k)
+    return a
 
 
 # 表情：底模的表情怎麼混（名稱是 VRoid 的）
@@ -166,7 +187,7 @@ def bigger(v, k=1.14, tilt=0.0, tall=1.0):
         c = vec(s * 0.0435, h[1] + 0.0564)
         d = v[:, :2] - c
         r = np.hypot(d[:, 0] / 1.15, d[:, 1])
-        w = (1 - smoothstep(0.022, 0.060, r)) * (v[:, 2] < h[2] - 0.043) * (v[:, 0] * s > 0)
+        w = (1 - smoothstep(0.022, 0.060, r)) * (v[:, 2] < h[2] - 0.043) * smoothstep(0.003, 0.017, v[:, 0] * s)  # 鼻樑不動，左右兩半才不會疊在一起
         if tilt or tall != 1:
             a = np.radians(tilt) * s
             e = np.stack([d[:, 0], d[:, 1] * tall], 1) * k
@@ -198,16 +219,18 @@ class Face:
         m = vrm().mesh(material, k)
         mix = lambda d: sum((m['morph'].get(n, 0) * a for n, a in d.items()), np.zeros_like(m['v']))
         m['morph']['cat'] = cat_mouth(m)
+        m['morph']['fang'] = m['morph'].get('HA_Fung1_Up', np.zeros_like(m['v'])) * (m['v'][:, :1] > 0)  # 一顆小虎牙
         base = m['v'] + mix(self.rest)
         v = self.move(base)
         p = Part(v, m['t'], seam_normals(v, m['t'], m['v'], m['n']), pal).rigid(HEAD)
         p.uv, p.line, p.blend, p.v0 = uv(m['uv']), line, blend, m['v']
         self.parts.append(p)
-        self.moves.append({k: self.move(base + mix(d)) - v for k, d in MOODS.items()})
+        lids = self.rest.get('EYE_Close', 0)  # 平常就半閉的眼睛：閉眼、笑的時候不要閉過頭
+        self.moves.append({k: self.move(base + mix(dict(d, EYE_Close=d.get('EYE_Close', 0) - lids) if k in ('happy', 'shut') else d)) - v for k, d in MOODS.items()})
         return p
 
     def paint(self, skin_, blush, eye, lash, brow, cheeks=0.5, extra=None):
-        """整張臉。eye：眼珠的五個顏色（亮、中、深、邊線、瞳孔）　extra(貼圖, x, y)：另外畫在皮膚上的（OK 繃），x、y 是底模臉上的位置"""
+        """整張臉。eye：眼珠的五個顏色（亮、中、深、邊線、瞳孔）　brow：眉毛的顏色，要加粗就給 (顏色, 幾個像素)　extra(貼圖, x, y)：另外畫在皮膚上的（OK 繃），x、y 是底模臉上的位置"""
         P, put = self.P, self.sheet.put
         face, white = P.color('face', *skin_, FACE2), P.color('white of eye', '#ffffff', '#ffffff', EYES)
         ball = P.color('iris', '#ffffff', '#ffffff', EYES)
@@ -222,7 +245,7 @@ class Face:
         self.skin = f
         self.add('Face_00_SKIN', 1, face, a, line=0.5)
         self.add('EyeWhite', 0, white, put(load('000_00_EyeWhite_00'), 160, 80, (0, 0.13, 1, 0.93)))
-        self.add('FaceMouth', 0, white, put(load('000_00_FaceMouth_00'), 128, 128))
+        self.add('FaceMouth', 0, white, put(mouth(), 128, 128))
         pic = put(iris(128, *eye), 128, 128)
         e = self.add('EyeIris', 0, ball, lambda uv: uv, blend=True)
         raw, self.eyes, self.iris = vrm().mesh('EyeIris')['uv'], [], ball
@@ -233,5 +256,5 @@ class Face:
             self.eyes.append([round(float(x), 5) for x in (e.v[q].min(0) + e.v[q].max(0)) / 2])
         self.add('FaceEyeline', 0, white, put(tinted('000_00_FaceEyeline_00', lash), 288, 144, (0, 0.01, 1, 0.875)), blend=True)
         self.add('FaceEyelash', 0, white, put(tinted('000_00_FaceEyelash_00', lash), 224, 96, (0, 0, 1, 0.77)), blend=True)
-        self.add('FaceBrow', 0, white, put(tinted('000_00_FaceBrow_00', brow), 192, 64), blend=True)
+        self.add('FaceBrow', 0, white, put(tinted('000_00_FaceBrow_00', *([brow] if isinstance(brow, str) else brow)), 192, 64), blend=True)
         return self

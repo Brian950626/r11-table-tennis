@@ -275,6 +275,28 @@ def keep(m, mask):
     return faces(m, mask[m['t']].all(1))
 
 
+def cut(m, d):
+    """切齊：d 是每個頂點離切面多遠，小於 0 的那一邊留下，跨過切面的三角形切開（只用 keep 的話，切口會跟著網格一高一低）"""
+    t, inside, new, E, T = m['t'], d < 0, {}, [], []
+    n = inside[t].sum(1)
+
+    def mid(a, b):
+        key = (min(a, b), max(a, b))
+        if key not in new:
+            new[key] = len(d) + len(E)
+            E.append((*key, d[key[0]] / (d[key[0]] - d[key[1]])))
+        return new[key]
+    for tri in t[(n == 1) | (n == 2)]:
+        one = inside[tri].sum() == 1
+        a, b, c = np.roll(tri, -int(np.where(inside[tri] == one)[0][0]))  # a 是自己在一邊的那個頂點
+        ab, ac = mid(a, b), mid(a, c)
+        T += [(a, ab, ac)] if one else [(ab, b, c), (ab, c, ac)]
+    i, j, k = (np.array([e[q] for e in E]) for q in range(3))
+    more = lambda x: np.concatenate([x, x[i] + (x[j] - x[i]) * k.reshape((-1,) + (1,) * (x.ndim - 1))]) if E else x
+    m = dict(m, v=more(m['v']), n=more(m['n']), uv=more(m['uv']), t=np.concatenate([t[n == 3], np.array(T, int).reshape(-1, 3)]), w={q: more(x) for q, x in m['w'].items()}, morph={q: more(x) for q, x in m['morph'].items()})
+    return faces(m, np.ones(len(m['t']), bool))
+
+
 def part(m, pal, bones=None, line=1.0, uv=True):
     """搬好的網格 → Part"""
     p = Part(m['v'], m['t'], m['n'], pal)

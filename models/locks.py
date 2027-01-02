@@ -183,8 +183,9 @@ class Locks:
         self.list.append(p)
         return p
 
-    def tress(self, path, w, th, out, N=12, root=0.5, fat=0.4, tip=2.2, pal=None, line=0.5, sharp=0.02, back=0.55, twist=0.0, bones=None, shine=0.55, round_=0.0, K=8):
-        """離開頭的一束（馬尾、辮子）：path 是空間裡的點，out 是外側的方向。back：背面也鼓起來多少（1 = 圓的）　bones：每個頂點的權重"""
+    def tress(self, path, w, th, out, N=12, root=0.5, fat=0.4, tip=2.2, pal=None, line=0.5, sharp=0.02, back=0.55, twist=0.0, bones=None, shine=0.55, round_=0.0, K=8, spread=0.10, arc=0.0):
+        """離開頭的一束（馬尾、辮子）：path 是空間裡的點，out 是外側的方向。back：背面也鼓起來多少（1 = 圓的）　bones：每個頂點的權重
+        shine='head'、round_：光澤和明暗跟著整顆頭走（往上衝的刺頭），不然每一束自己算。spread：自己算的時候，光澤多窄（越大越窄）　arc：光澤彎多少，兩邊往髮尾偏"""
         path = spline(path, N)
         t = np.linspace(0, 1, N)
         out = np.atleast_2d(np.asarray(out, float))  # 可以給好幾個方向，沿路平均分
@@ -204,7 +205,10 @@ class Locks:
         uv = np.array([(b, r) for r in t for b in u] + [(0.5, 0.0), (0.5, 1.0)])[:len(p.v)]
         p.uv = self.uv[self.count % 3](np.column_stack([0.04 + uv[:, 0] * 0.92, uv[:, 1]]))
         self.count += 1
-        p.u = np.full(len(p.v), 0.2) if shine is None else np.clip(shine + 0.10 * (0.5 - uv[:, 1]) + float(self.rng.uniform(-0.01, 0.01)), 0, 1)
+        if round_:
+            big = unit((p.v - self.sk.c) * vec(1, 0.8, 1))
+            p.n = np.where(((p.n * big).sum(1) < -0.1)[:, None], p.n, unit(p.n * (1 - round_) + big * round_))
+        p.u = np.full(len(p.v), 0.2) if shine is None else np.clip(self.shine(p.v) + float(self.rng.uniform(-0.03, 0.03)), 0, 1) if shine == 'head' else np.clip(shine + spread * (0.5 - uv[:, 1]) + arc * (2 * uv[:, 0] - 1) ** 2 + float(self.rng.uniform(-0.01, 0.01)), 0, 1)
         p.line, p.loose = line, False
         p.rigid(HEAD) if bones is None else p.skin(bones(p.v))
         self.list.append(p)
@@ -238,6 +242,17 @@ class Locks:
         tree = BVHTree.FromPolygons([tuple(x) for x in np.concatenate(vs)], [tuple(int(k) for k in x) for x in np.concatenate(ts)])
         hit = tree.ray_cast(Vector(p + n * 0.3), Vector(-n))
         return (np.array(hit[0]) if hit[0] is not None else p) + n * lift, n
+
+    def pinch(self, ring, half, to=0.016):
+        """被頭帶壓住的地方：離頭皮最多 to，兩邊慢慢蓬起來。ring(方位角)：頭帶的中間在哪裡（q）　half：頭帶的半寬（q）"""
+        for p in self.list:
+            d = p.v - self.sk.c
+            l = np.linalg.norm(d, axis=1)
+            el = np.degrees(np.arcsin(d[:, 1] / l))
+            az = np.degrees(np.arctan2(d[:, 0], -d[:, 2]))
+            lift = l - self.sk.r(az, el)
+            k = smoothstep(half * 2.2, half * 1.05, np.abs((90 - el) / (90 - self.sk.EL0) - ring(az)))
+            p.v = p.v - d / l[:, None] * (np.maximum(lift - to, 0) * k)[:, None]
 
     def cap(self, pal=None, out=0.003, low=None):
         """貼著頭皮的那一層（底模的髮際線）。low(方位角 -180～180)：髮際線最低到哪裡，梳起來的頭髮才看得到後頸"""

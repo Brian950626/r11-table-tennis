@@ -20,9 +20,9 @@ let html = fs.readFileSync(htmlPath, 'utf8');
 const re = /<script src="([\w-]+\.js)(?:\?v=([0-9a-f]+))?"><\/script>/g;
 const tags = [...html.matchAll(re)];
 
-// 3D 模型（models/*.js）打開 3D 畫面時才下載，版本號寫在 index.html 的 MODELS：共用的 base 一個，每個造型各一個
+// 3D 模型（models/*.js）打開 3D 畫面時才下載，版本號寫在 index.html 的 MODELS：共用的 base 一個，玩家和每個造型各一個
 const reModels = /const MODELS = \{([^}]*)\};/;
-const wantModels = ['base', ...require('./skins.js').list.map((s) => s.id)];
+const wantModels = ['base', 'player', ...require('./skins.js').list.map((s) => s.id)];
 const fileOf = (id) => `models/${id}.js`;
 // 動作檢視（開發工具）：網址有 ?motion 才下載，版本號寫在 index.html 的 MOTION
 const TOOL = 'tools/motion.js', reTool = /const MOTION = '([0-9a-f]*)';/;
@@ -51,7 +51,7 @@ for (const id of wantModels) {
   ok(have && listed[id] === want, `${fileOf(id)}（${listed[id] || '沒有列在 MODELS'}${listed[id] === want ? '' : `，應該是 ${want}；執行 node cache.test.js --fix`}）`);
 }
 const extra = fs.readdirSync(path.join(__dirname, 'models')).filter((f) => f.endsWith('.js') && !wantModels.includes(f.slice(0, -3)));
-ok(!extra.length && Object.keys(listed).length === wantModels.length, extra.length ? `models/ 裡有沒用到的檔案：${extra.join('、')}` : '每個造型都有模型，沒有多出來的檔案');
+ok(!extra.length && Object.keys(listed).length === wantModels.length, extra.length ? `models/ 裡有沒用到的檔案：${extra.join('、')}` : '玩家和每個造型都有模型，沒有多出來的檔案');
 
 console.log('\n動作檢視（開發工具）');
 {
